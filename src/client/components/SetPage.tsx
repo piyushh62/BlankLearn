@@ -222,19 +222,18 @@ export default function SetPage(props: SetPageProps) {
                   <button type="button" className="btn btn-link" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
                     Share link
                   </button>
+                  {/* Always offered: without a connection the form shows how to connect one. */}
+                  <button type="button" className="btn btn-link" onClick={() => openCreate({ setId: openSetId, folderId: openSaved?.folderId ?? null })}>
+                    Make more with AI
+                  </button>
                   {hasAi && (
-                    <>
-                      <button type="button" className="btn btn-link" onClick={() => openCreate({ setId: openSetId, folderId: openSaved?.folderId ?? null })}>
-                        Make more with AI
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-link"
-                        onClick={() => askAi('Explain the main ideas of these notes simply, then tell me which flashcards mode or test to try first and link to it.', openSetId)}
-                      >
-                        Ask AI
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      className="btn btn-link"
+                      onClick={() => askAi('Explain the main ideas of these notes simply, then tell me which flashcards mode or test to try first and link to it.', openSetId)}
+                    >
+                      Ask AI
+                    </button>
                   )}
                 </div>
                 {shareOpen && (

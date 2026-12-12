@@ -19,6 +19,8 @@ type Props = {
   onBack: () => void;
   onDeleted: (deck: Deck) => void;
   onAsk?: (question: string, context?: AskContext) => void;
+  /** Open Make with AI with this presentation as the source. Always offered: without a connection the form shows how to connect one. */
+  onMakeWithAi?: (deck: Deck) => void;
   showToast: (t: ToastValue) => void;
   /** A deck just started blank opens already editing. */
   startEditing?: boolean;
@@ -47,7 +49,7 @@ const deckContext = (deck: Deck): AskContext => ({
  * printed by the slides view), its title, theme and folder, and a way to
  * ask the AI for a better version, which comes back as a new deck.
  */
-export default function DeckPage({ deckId, onBack, onDeleted, onAsk, showToast, startEditing = false }: Props) {
+export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onMakeWithAi, showToast, startEditing = false }: Props) {
   const decks = deckStore.useAll();
   const deck = decks.find((d) => d.id === deckId) ?? null;
   const [titleDraft, setTitleDraft] = useState(() => deckStore.get(deckId)?.title ?? '');
@@ -213,6 +215,11 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, showToast, 
               <button type="button" className="btn btn-outline" disabled={exporting} onClick={downloadPptx}>
                 {exporting ? 'Making PowerPoint…' : 'Download PowerPoint'}
               </button>
+              {onMakeWithAi && (
+                <button type="button" className="btn btn-outline" onClick={() => onMakeWithAi(deck)}>
+                  Make with AI
+                </button>
+              )}
               <button type="button" className="btn btn-outline" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
                 Share link
               </button>
