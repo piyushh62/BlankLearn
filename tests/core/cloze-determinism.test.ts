@@ -87,55 +87,60 @@ const DIFFICULTIES = [25, 50, 75, 100] as const;
  * `Term: definition` lines no longer give `oxygen⏎Chlorophyll`. The 32-pair
  * surface diff is empty: no fixture blank crossed a line. Every hash
  * changed because ALGORITHM_VERSION is part of the hashed response.
+ *
+ * v46 lets a capitalised subject with no determiner ("Kidney filters blood
+ * plasma") become a blank. The 32-pair surface diff is empty: no fixture
+ * has such a sentence, and v45 with only its version string changed gives
+ * these same hashes.
  */
 const GOLDEN: Record<string, string[]> = {
   "acid-base": [
-    "69edc18d5c403979",
-    "e8b9f2eeb9c488d9",
-    "9901f1dabf615d27",
-    "c4fc6f8c2daa682d"
+    "070d9805d701498e",
+    "61f69b7369d7d9df",
+    "3a25e28b219ebbad",
+    "893c9883293121c7"
   ],
   "binary-search": [
-    "715b2a803a5ca0f4",
-    "f42716ee3aa98e22",
-    "4e6e55588d68366c",
-    "91bca93183880614"
+    "5ae2265602d4a6d2",
+    "204424f625eff3df",
+    "7432ffa1c0364697",
+    "86c36d4cbf1b65a4"
   ],
   "cell-energy": [
-    "e6640c0f42d1552c",
-    "bbc60167af5c72f1",
-    "3f37eca285964e52",
-    "5de53af3cf0e79af"
+    "cd2d262df9932a54",
+    "ba4bdc3b22dc9f75",
+    "67eaf781b2d97d82",
+    "503ab6d1ad993552"
   ],
   "derivatives": [
-    "ef487207fb240ffc",
-    "c950287632bb0858",
-    "201e6f1f1b7598c9",
-    "8880efb7517ad0bd"
+    "72b4795ee12ff715",
+    "a2874b0c6a72d9bd",
+    "8ecc658803ac12ad",
+    "6323b3e22de8ad86"
   ],
   "french-revolution": [
-    "9b17a9c02cab450a",
-    "0252f7ce069f9882",
-    "3d279ceb72f4d2fb",
-    "4737a0542420b82a"
+    "02c6da4e7a688a82",
+    "4bd6d92acda81b2f",
+    "1f6e3b2078d0f334",
+    "c26812909703e74b"
   ],
   "neural-synapse": [
-    "abd1eefaddd516fa",
-    "70fb482d41bff1f2",
-    "9406a0b880b11d4a",
-    "985f642bc43e0a6c"
+    "4c6f8e2a9f4ca89c",
+    "bd5815f071defce2",
+    "2a6fda5b5dce85bd",
+    "3dc2449be3d5af15"
   ],
   "spanish-preterite": [
-    "f1f0535eadf54920",
-    "80a8b8eebeccfe98",
-    "44f5749fc0a48cd0",
-    "78b9ae0d98b013d5"
+    "740abe49efe03c67",
+    "55b4d32009b42849",
+    "fe1fcf05f565060d",
+    "c228dd8370665815"
   ],
   "thermodynamics": [
-    "a1143c0606b9e242",
-    "7c6e8b5639d9993e",
-    "17d9fd44f6546da1",
-    "4241ba1432186e5a"
+    "0487c85ac703b109",
+    "a656ee56b687584f",
+    "17edfa1d9cd7a6db",
+    "c57646a624d4a193"
   ]
 };
 

@@ -142,6 +142,15 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
       answersBySet[setId] = { answers: clean, blanks };
     }
   }
+  // An exercise from an older engine is made again when its set opens. Its typed
+  // answers move to the set's saved answers, which follow each blank by range.
+  if (storedExercise && !exercise && typeof parsed.setId === 'string') {
+    if (Object.values(answers).some((value) => value !== '')) {
+      answersBySet[parsed.setId] = { answers: { ...answers }, blanks: storedExercise.blanks };
+    } else {
+      delete answersBySet[parsed.setId];
+    }
+  }
   // Sessions saved before the draft had its own field held the draft in
   // sourceMarkdown when no exercise was open; keep that text as the draft.
   const draftMarkdown =
