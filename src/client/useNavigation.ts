@@ -351,7 +351,7 @@ export function useNavigation(deps: UseNavigationDeps) {
     else if (view === 'review') title = 'Review · BlankLearn';
     else if (view === 'notfound') title = 'Page not found · BlankLearn';
     else if (view === 'shared') title = 'Shared link · BlankLearn';
-    else if (view === 'dashboard') title = 'Dashboard · BlankLearn';
+    else if (view === 'dashboard') title = 'Progress · BlankLearn';
     else if (view === 'ask') title = 'Ask AI · BlankLearn';
     else if (view === 'settings') title = `${settingsSection === 'general' ? 'Settings' : SETTINGS_LABELS[settingsSection]} · BlankLearn`;
     document.title = title;
@@ -363,7 +363,7 @@ export function useNavigation(deps: UseNavigationDeps) {
         { id: 'go-ask', label: 'Ask AI', group: 'Go to', keywords: 'chat assistant', run: () => goTo('ask') },
         { id: 'go-study', label: 'Study', group: 'Go to', keywords: 'flashcards learn test recall blanks practise', run: () => goTo('study') },
         { id: 'go-games', label: 'Games', group: 'Go to', keywords: 'play match memory arcade blocks crossword helix', run: () => goTo('games') },
-        { id: 'go-dashboard', label: 'Dashboard', group: 'Go to', keywords: 'streak goal stats', run: () => goTo('dashboard') },
+        { id: 'go-dashboard', label: 'Progress', group: 'Go to', keywords: 'dashboard streak goal stats', run: () => goTo('dashboard') },
         { id: 'go-library', label: 'Library', group: 'Go to', hint: recent.length ? `${recent.length} sets` : undefined, run: () => goTo('library') },
         { id: 'go-notes', label: 'Notes', group: 'Go to', keywords: 'write saved notes', run: () => goTo('notes') },
         { id: 'go-sets', label: 'Flashcards', group: 'Go to', keywords: 'card sets decks study sets', run: () => goTo('sets') },

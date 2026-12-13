@@ -111,7 +111,7 @@ describe('dashboard', () => {
     render(<App />);
     fireEvent.click(nav().getByRole('button', { name: 'Progress' }));
     expect(location.hash).toBe('#/dashboard');
-    const dash = within(await screen.findByRole('region', { name: 'Dashboard' }));
+    const dash = within(await screen.findByRole('region', { name: 'Progress' }));
     const stat = (name: string) => dash.getByText(name, { selector: 'dt' }).nextElementSibling?.textContent;
     expect(stat('Today')).toBe('6 / 20');
     expect(stat('Streak')).toBe('2 days');
@@ -134,7 +134,7 @@ describe('dashboard', () => {
     updateStoredProgress(id, (p) => ({ ...p, attempts: [studiedDaysAgo(2), studiedDaysAgo(0)] }));
     const first = render(<App />);
     fireEvent.click(nav().getByRole('button', { name: 'Progress' }));
-    await screen.findByRole('region', { name: 'Dashboard' });
+    await screen.findByRole('region', { name: 'Progress' });
     expect(screen.queryByRole('complementary', { name: 'Support BlankLearn' })).toBeNull();
     first.unmount();
 
@@ -150,7 +150,7 @@ describe('dashboard', () => {
     second.unmount();
 
     render(<App />);
-    await screen.findByRole('region', { name: 'Dashboard' });
+    await screen.findByRole('region', { name: 'Progress' });
     expect(screen.queryByRole('complementary', { name: 'Support BlankLearn' })).toBeNull();
   });
 
@@ -158,7 +158,7 @@ describe('dashboard', () => {
     installFetch();
     history.replaceState(null, '', '/#/dashboard');
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Progress' })).toBeTruthy();
     // With nothing saved, an empty state says what will show up and how to start.
     expect(screen.getByRole('heading', { name: 'Nothing to track yet' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Make a set' }));
@@ -347,7 +347,7 @@ describe('command palette', () => {
     // Each set's modes appear only once you type.
     expect(screen.queryByRole('option', { name: `${titleFromMarkdown(NOTES)} · flashcards` })).toBeNull();
     fireEvent.change(input, { target: { value: 'dash' } });
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Dashboard']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Progress']);
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.queryByRole('dialog', { name: 'Go to' })).toBeNull();
     await waitFor(() => expect(location.hash).toBe('#/dashboard'));

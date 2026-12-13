@@ -121,7 +121,7 @@ test('the phone bar has Home, Study, Games, Library and Ask AI tabs plus a More 
   await moreTab.click();
   await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'Progress' }).click();
   await expect(page).toHaveURL(/#\/dashboard$/);
-  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Progress', exact: true })).toBeVisible();
 });;
 
 test('a quiz page shows Library, its folder and itself as breadcrumbs; Back still works', async ({ page }) => {
