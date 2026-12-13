@@ -1071,6 +1071,15 @@ describe('Make with AI (bring your own key)', () => {
   });
 
   it('shows the provider\'s error and offers a retry', async () => {
+    // Shorten the provider retry backoff (500ms + 1000ms of real waiting) to
+    // zero. The range keeps waitFor's 5000ms timeout (and sub-500ms polling
+    // timers) real. The beforeEach unstubs globals, so this lasts one test.
+    const realSetTimeout = globalThis.setTimeout;
+    vi.stubGlobal(
+      'setTimeout',
+      ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+        realSetTimeout(fn, ms !== undefined && ms >= 500 && ms < 5000 ? 0 : ms, ...args)) as typeof setTimeout
+    );
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: unknown) =>
@@ -1084,7 +1093,7 @@ describe('Make with AI (bring your own key)', () => {
     await connectOpenAi();
     fireEvent.change(screen.getByLabelText('What are you studying?'), { target: { value: 'ATP' } });
     fireEvent.click(screen.getByRole('button', { name: 'Make' }));
-    // The 429 is retried twice before the error is shown, so allow for the waits.
+    // The 429 is retried twice before the error is shown (backoff shortened above).
     expect((await screen.findByRole('alert', {}, { timeout: 5000 })).textContent).toMatch(/over your rate limit or credit \(429\)/);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
