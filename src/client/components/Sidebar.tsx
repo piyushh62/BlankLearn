@@ -434,6 +434,8 @@ export function CrumbRow({ crumbs, railOpen, openRailButtonRef, onOpenRail }: { 
 
 interface StatusAlertsProps {
   saveProblem: SaveProblem | null;
+  oversizeKind?: string | null;
+  libraryReplaced?: boolean;
   retryFailed: boolean;
   exportUnsavedBackup: () => void;
   retrySaving: () => void;
@@ -451,16 +453,30 @@ interface StatusAlertsProps {
 
 /** Storage, error and notice alerts shown above the page, as App rendered them inline. */
 export function StatusAlerts(props: StatusAlertsProps) {
-  const { saveProblem, retryFailed, exportUnsavedBackup, retrySaving, onManageLibrary, saveStatusRef, error, errorOperation, retryFailedOperation, onDismissError, busyActive, notice, showRestored, onDismissNotice } = props;
+  const { saveProblem, oversizeKind, libraryReplaced, retryFailed, exportUnsavedBackup, retrySaving, onManageLibrary, saveStatusRef, error, errorOperation, retryFailedOperation, onDismissError, busyActive, notice, showRestored, onDismissNotice } = props;
 
   return (
     <>
           <div ref={saveStatusRef} className="save-status" tabIndex={-1}>
+            {libraryReplaced && (
+              <div className="alert alert-error" role="alert" aria-live="polite">
+                <div>Your library was replaced in another tab (deleted or restored). Reload to continue.</div>
+                <div className="alert-actions">
+                  <button type="button" className="btn btn-paper" onClick={() => window.location.reload()}>
+                    Reload
+                  </button>
+                </div>
+              </div>
+            )}
             {saveProblem && (
               <div className="alert alert-error" role="alert">
                 <div>
                   <strong>Not saved:</strong>{' '}
-                  {saveProblem === 'quota' ? 'browser storage is full.' : 'the browser blocked storage.'}
+                  {saveProblem === 'oversize'
+                    ? `a large ${oversizeKind ?? 'item'} may not have saved before the page closed.`
+                    : saveProblem === 'quota'
+                      ? 'browser storage is full.'
+                      : 'the browser blocked storage.'}
                   {retryFailed && <span> Still not saved.</span>}
                 </div>
                 <div className="alert-actions">

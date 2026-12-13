@@ -231,6 +231,69 @@ describe('session persistence', () => {
     expect(loaded?.answersBySet.otherset1?.answers).toEqual({ B1: 'other' });
   });
 
+  it('merges same-set answers per blank when two tabs study one set (D1)', () => {
+    const blank = {
+      sourceMarkdown: 'notes',
+      difficulty: 45,
+      setId: 'setA111111',
+      generationInput: null,
+      exercise: null,
+      grade: null,
+      retryBlankIds: [] as string[]
+    };
+    const entry = (answers: Record<string, string>, tag: string) => ({
+      answers,
+      blanks: [{ blankId: tag, range: { start: 0, end: 1 } }] as never[]
+    });
+    const base = {
+      ...blank,
+      draftMarkdown: 'base draft',
+      answers: { B1: 'base', B2: 'base', B3: 'base', B4: 'base' },
+      answersBySet: {
+        setA111111: entry({ B1: 'x', B2: 'y', B3: 'z' }, 'base'),
+        setB222222: entry({ B1: 'only-base' }, 'base'),
+        setC333333: entry({ B1: 'g' }, 'base')
+      }
+    };
+    const storage = new MemoryStorage();
+    storage.setItem(STORAGE_KEY, serializeSession(base));
+    expect(loadSession(storage)?.answers.B1).toBe('base');
+    // The other tab saves over ours: changed B1/B4, deleted B3; in setA
+    // changed B2 and deleted B3; setC changed; blanks regenerated.
+    storage.setItem(
+      STORAGE_KEY,
+      serializeSession({
+        ...base,
+        answers: { B1: 'theirs', B2: 'base', B4: 'theirs4' },
+        answersBySet: {
+          setA111111: entry({ B1: 'x', B2: 'theirs2' }, 'stored'),
+          setB222222: entry({ B1: 'only-base' }, 'base'),
+          setC333333: entry({ B1: 'g2' }, 'stored')
+        }
+      })
+    );
+    // Our save: changed B1/B2, left B3, deleted B4; setA changed B1 only;
+    // the setB and setC entries are deleted outright.
+    saveSession(
+      {
+        ...base,
+        answers: { B1: 'mine', B2: 'mine2', B3: 'base' },
+        answersBySet: { setA111111: entry({ B1: 'mine1', B2: 'y', B3: 'z' }, 'base') }
+      },
+      storage
+    );
+    const loaded = loadSession(storage);
+    expect(loaded?.answers).toEqual({ B1: 'mine', B2: 'mine2', B4: 'theirs4' });
+    // setB ends empty and we deleted it, so it is removed; setC's stored edit
+    // keeps it (with the stored blanks); setA's blanks are the stored ones
+    // because we left them unchanged from the base.
+    expect(loaded?.answersBySet.setA111111?.answers).toEqual({ B1: 'mine1', B2: 'theirs2' });
+    expect(loaded?.answersBySet.setA111111?.blanks).toEqual([{ blankId: 'stored', range: { start: 0, end: 1 } }]);
+    expect(loaded?.answersBySet.setB222222).toBeUndefined();
+    expect(loaded?.answersBySet.setC333333?.answers).toEqual({ B1: 'g2' });
+    expect(loaded?.answersBySet.setC333333?.blanks).toEqual([{ blankId: 'stored', range: { start: 0, end: 1 } }]);
+  });
+
   it('saves and loads through a Storage-like object under the versioned key', () => {
     const storage = new MemoryStorage();
     saveSession(validSession(), storage);

@@ -3,8 +3,10 @@ import { buildFullBackup } from '../../src/client/backup';
 import {
   currentSaveProblem,
   forgetWrite,
+  oversizeKind,
   persist,
   problemOf,
+  reportOversize,
   resetSaveHealth,
   retryUnsaved,
   unsavedEntries
@@ -56,6 +58,24 @@ describe('saveHealth (#193)', () => {
     expect(store.data.get('blanklearn:v1')).toBe('two');
     expect(saved).toBe(1);
     expect(currentSaveProblem()).toBeNull();
+  });
+
+  it('classifies an oversize marker and names the kind of item (D3)', () => {
+    expect(problemOf(new DOMException('x', 'OversizeJournal'))).toBe('oversize');
+    reportOversize('blanklearn:notes:v1');
+    expect(currentSaveProblem()).toBe('oversize');
+    expect(oversizeKind()).toBe('note');
+    reportOversize('blanklearn:set:v1:abc12345');
+    // Mixed kinds fall back to the generic word.
+    expect(oversizeKind()).toBe('item');
+    // A successful later write does not clear the oversize report...
+    const store = memoryStore();
+    expect(persist('blanklearn:settings:v1', () => '{}', undefined, store)).toBe(true);
+    expect(currentSaveProblem()).toBe('oversize');
+    // ...but pressing Retry acknowledges it, with nothing pending to save.
+    expect(retryUnsaved(store)).toBe(true);
+    expect(currentSaveProblem()).toBeNull();
+    expect(oversizeKind()).toBeNull();
   });
 
   it('reports no storage as blocked, and forgets a write whose data was deleted', () => {
