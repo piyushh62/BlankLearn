@@ -139,6 +139,18 @@ describe('tool calls in streamed replies (AI-4)', () => {
     expect(out).toBe('Looking it up.');
   });
 
+  it('marks a text-only stream that ends without a finish marker as unterminated, without failing', async () => {
+    const openaiCompat = await events(req('groq'), sse([data({ choices: [{ delta: { content: 'Partial' } }] })]));
+    expect(text(openaiCompat)).toBe('Partial');
+    expect(openaiCompat.at(-1)).toEqual({ type: 'unterminated' });
+    const anthropic = await events(
+      req('anthropic'),
+      sse([data({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi' } })])
+    );
+    expect(text(anthropic)).toBe('Hi');
+    expect(anthropic.at(-1)).toEqual({ type: 'unterminated' });
+  });
+
   it('turns an error event into a readable AiError without the key', async () => {
     const stream = sse([data({ type: 'error', error: { type: 'overloaded_error', message: `Overloaded for ${KEY}` } })]);
     const err = await events(req('anthropic'), stream).catch((e: unknown) => e);
@@ -330,6 +342,17 @@ describe('the tool loop (AI-4)', () => {
     expect((await runAgent(req('openai'), async () => [], new AbortController().signal, {}, cut.fetchImpl)).stopped).toBe('cut');
     const empty = provider([[data({ choices: [{ delta: { reasoning: 'Hmm' } }] }), full]]);
     await expect(runAgent(req('openai'), async () => [], new AbortController().signal, {}, empty.fetchImpl)).rejects.toThrow(/whole reply on thinking/);
+  });
+
+  it('keeps a text answer whose stream ended without a finish marker, and says it may be cut off', async () => {
+    const p = provider([[data({ choices: [{ delta: { content: 'The cell is' } }] })]]);
+    const result = await runAgent(req('openai'), async () => [], new AbortController().signal, {}, p.fetchImpl);
+    expect(result.stopped).toBe('unterminated');
+    expect(result.turns.at(-1)).toEqual({ role: 'assistant', content: 'The cell is' });
+    expect(stopNote('unterminated')).toBe('The server ended this reply without saying it was finished, so it may be cut off.');
+    // An empty stream that ends the same way still fails.
+    const empty = provider([[]]);
+    await expect(runAgent(req('openai'), async () => [], new AbortController().signal, {}, empty.fetchImpl)).rejects.toThrow(/stopped mid-reply/);
   });
 
   it('fails a reply whose stream stopped midway, without running its tool calls', async () => {

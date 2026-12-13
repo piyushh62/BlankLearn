@@ -144,21 +144,97 @@ describe('AI providers (bring your own key)', () => {
     expect(fetchDown).toHaveBeenCalledTimes(3);
   });
 
-  it('does not retry other failures, or anything after text has arrived', async () => {
+  it('does not retry other failures, and keeps text whose stream stops without a finish marker', async () => {
     const sleep = async () => {};
     const badRequest = vi.fn(async () => new Response('{"error":{"message":"bad model"}}', { status: 400 }));
     await expect(async () => {
       for await (const chunk of streamChat(base, undefined, badRequest as unknown as typeof fetch, sleep)) void chunk;
     }).rejects.toThrow(/\(400\)/);
     expect(badRequest).toHaveBeenCalledTimes(1);
-    // Text already yielded, then the stream stops: no silent restart.
+    // Text already yielded, then the stream ends with no finish marker:
+    // the text is kept as it stands, with no silent restart.
     const cut = vi.fn(async () => sseResponse(['data: {"choices":[{"delta":{"content":"Partial"}}]}\n\n']));
     const seen: string[] = [];
-    await expect(async () => {
-      for await (const chunk of streamChat(base, undefined, cut as unknown as typeof fetch, sleep)) seen.push(chunk);
-    }).rejects.toThrow(/stopped mid-reply/);
+    for await (const chunk of streamChat(base, undefined, cut as unknown as typeof fetch, sleep)) seen.push(chunk);
     expect(seen).toEqual(['Partial']);
     expect(cut).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a refused max_tokens with max_completion_tokens, once, and remembers it for that connection and model', async () => {
+    const sleep = async () => {};
+    const req: ChatRequest = { ...base, provider: 'custom', model: 'd4-model', baseUrl: 'http://localhost:11434/v1', maxTokens: 1234 };
+    const refused = () =>
+      new Response(
+        JSON.stringify({ error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." } }),
+        { status: 400 }
+      );
+    const ok = () => sseResponse(['data: {"choices":[{"delta":{"content":"Done"}}]}\n\ndata: [DONE]\n\n']);
+    const bodies: Array<Record<string, unknown>> = [];
+    let queue: Array<() => Response> = [refused, ok];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return (queue.shift() ?? ok)();
+    });
+    let text = '';
+    for await (const chunk of streamChat(req, undefined, fetchImpl as unknown as typeof fetch, sleep)) text += chunk;
+    expect(text).toBe('Done');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(bodies[0]).toMatchObject({ max_tokens: 1234 });
+    expect(bodies[0]).not.toHaveProperty('max_completion_tokens');
+    expect(bodies[1]).toMatchObject({ max_completion_tokens: 1234 });
+    expect(bodies[1]).not.toHaveProperty('max_tokens');
+
+    // Remembered for this tab session: the next request to the same
+    // connection and model sends the newer name straight away.
+    bodies.length = 0;
+    queue = [ok];
+    text = '';
+    for await (const chunk of streamChat(req, undefined, fetchImpl as unknown as typeof fetch, sleep)) text += chunk;
+    expect(text).toBe('Done');
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ max_completion_tokens: 1234 });
+    expect(bodies[0]).not.toHaveProperty('max_tokens');
+
+    // Another model, or the same model at another address, still starts with max_tokens.
+    for (const other of [{ ...req, model: 'd4-other-model' }, { ...req, baseUrl: 'http://localhost:9999/v1' }]) {
+      bodies.length = 0;
+      queue = [ok];
+      for await (const chunk of streamChat(other, undefined, fetchImpl as unknown as typeof fetch, sleep)) void chunk;
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toMatchObject({ max_tokens: 1234 });
+      expect(bodies[0]).not.toHaveProperty('max_completion_tokens');
+    }
+  });
+
+  it('retries a refused max_tokens only once, keeps the key out of the error, and leaves other 400s alone', async () => {
+    const sleep = async () => {};
+    const req: ChatRequest = { ...base, provider: 'custom', model: 'd4-always-refused', baseUrl: 'http://localhost:11434/v1' };
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { message: `Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead. Key ${KEY}` } }), {
+          status: 400
+        })
+    );
+    const err = await (async () => {
+      for await (const chunk of streamChat(req, undefined, fetchImpl as unknown as typeof fetch, sleep)) void chunk;
+    })().catch((e: unknown) => e);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(err).toBeInstanceOf(AiError);
+    expect((err as AiError).message).not.toContain(KEY);
+    expect((err as AiError).message).toContain('[your key]');
+
+    // A 400 about something else is not retried, on any provider.
+    const badModel = vi.fn(async () => new Response('{"error":{"message":"no such model"}}', { status: 400 }));
+    await expect(async () => {
+      for await (const chunk of streamChat({ ...req, model: 'd4-bad-model' }, undefined, badModel as unknown as typeof fetch, sleep)) void chunk;
+    }).rejects.toThrow(/\(400\)/);
+    expect(badModel).toHaveBeenCalledTimes(1);
+    // OpenAI sends no token cap at all, so a refusal there is not retried either.
+    const openaiRefused = vi.fn(async () => new Response('{"error":{"message":"Unsupported parameter: \'max_tokens\'"}}', { status: 400 }));
+    await expect(async () => {
+      for await (const chunk of streamChat(base, undefined, openaiRefused as unknown as typeof fetch, sleep)) void chunk;
+    }).rejects.toThrow(/\(400\)/);
+    expect(openaiRefused).toHaveBeenCalledTimes(1);
   });
 
   it('stopping cancels the wait between retries', async () => {
@@ -205,12 +281,10 @@ describe('AI providers (bring your own key)', () => {
     expect(events).toEqual(['Hello anthropic']);
   });
 
-  it('fails a reply whose stream stops without finishing, keeping what arrived', async () => {
+  it('keeps a text reply whose stream ends without a finish marker, keeping what arrived', async () => {
     const chunks: string[] = [];
     const fetchImpl = vi.fn(async () => sseResponse(['data: {"choices":[{"delta":{"content":"Partial answ"}}]}\n\n']));
-    await expect(async () => {
-      for await (const chunk of streamChat(base, undefined, fetchImpl as unknown as typeof fetch)) chunks.push(chunk);
-    }).rejects.toThrow(/stopped mid-reply/);
+    for await (const chunk of streamChat(base, undefined, fetchImpl as unknown as typeof fetch)) chunks.push(chunk);
     expect(chunks).toEqual(['Partial answ']);
   });
 

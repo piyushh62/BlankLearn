@@ -43,11 +43,13 @@ export type AgentResult = {
   turns: AgentTurn[];
   /**
    * "done" when the model answered in words; "cut" when that answer ran out of
-   * room; "limit" when it was still calling tools after MAX_TOOL_STEPS;
-   * "repeat" when it made the same call REPEAT_LIMIT times in a row;
-   * "failing" when FAILURE_LIMIT calls in a row failed.
+   * room; "unterminated" when the server ended a text answer without saying
+   * it was finished, so it may be cut off; "limit" when it was still calling
+   * tools after MAX_TOOL_STEPS; "repeat" when it made the same call
+   * REPEAT_LIMIT times in a row; "failing" when FAILURE_LIMIT calls in a row
+   * failed.
    */
-  stopped: 'done' | 'cut' | 'limit' | 'repeat' | 'failing';
+  stopped: 'done' | 'cut' | 'unterminated' | 'limit' | 'repeat' | 'failing';
 };
 
 /** The result text sent back to the model: JSON, cut to size, with the key removed. */
@@ -115,6 +117,7 @@ export async function runAgent(
   for (let step = 0; ; step += 1) {
     let text = '';
     let finish = '';
+    let unterminated = false;
     let reasoningContent = '';
     let thoughtThisStep = false;
     const calls: ToolCall[] = [];
@@ -129,6 +132,7 @@ export async function runAgent(
         if (event.returned) reasoningContent += event.text;
         progress.onReasoning?.(reasoning);
       } else if (event.type === 'finish') finish = event.reason;
+      else if (event.type === 'unterminated') unterminated = true;
       else if (event.type === 'tool-call-start') progress.onCallStart?.(event.id, event.name);
       else if (event.type === 'tool-call-end') calls.push(event.call);
     }
@@ -137,7 +141,7 @@ export async function runAgent(
       if (cut && !text.trim()) throw new AiError('The model used its whole reply on thinking and never got to an answer. Ask for something smaller, or pick another model.');
       turns.push({ role: 'assistant', content: text });
       report();
-      return { turns, stopped: cut ? 'cut' : 'done' };
+      return { turns, stopped: cut ? 'cut' : unterminated ? 'unterminated' : 'done' };
     }
     turns.push({ role: 'assistant', content: text, toolCalls: calls, ...(reasoningContent ? { reasoningContent } : {}) });
     report();
@@ -185,6 +189,7 @@ export const LIMIT_NOTE = `Stopped after ${MAX_TOOL_STEPS} rounds of tool use so
 
 /** What the conversation says when the loop stops early, if it did. */
 export function stopNote(stopped: AgentResult['stopped']): string {
+  if (stopped === 'unterminated') return 'The server ended this reply without saying it was finished, so it may be cut off.';
   if (stopped === 'limit') return LIMIT_NOTE;
   if (stopped === 'repeat') return `Stopped: the model made the same tool call ${REPEAT_LIMIT} times in a row, so it looked stuck. Ask again, or try another model.`;
   if (stopped === 'failing') return `Stopped after ${FAILURE_LIMIT} tool calls in a row failed, so this request couldn't go round in circles. Ask again, or try another model.`;
