@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { calendarDaysAgo, snapshotSet, suggestNext, summarizeActivity, type DayActivity } from '../activity';
+import { REPO_URL, STAR_ASK_AFTER_DAYS, markStarAskDone, starAskDone } from '../starAsk';
 import { loadProgress } from '../studyStore';
 import EmptyState from './EmptyState';
 import HoverCard, { SetPeek } from './HoverCard';
@@ -53,6 +54,12 @@ export default function Dashboard({ sets, day, dailyGoal, quizDue = 0, onOpenSet
   const goalPct = Math.min(100, Math.round((activity.todayAnswers / dailyGoal) * 100));
   const suggestions = suggestNext(rows, totalDue);
   const sorted = [...rows].sort((a, b) => b.due - a.due || (b.lastStudied ?? 0) - (a.lastStudied ?? 0));
+  // Asked once, only after real use, and never again whichever way the learner answers.
+  const [starAsked, setStarAsked] = useState(starAskDone);
+  const closeStarAsk = () => {
+    markStarAskDone();
+    setStarAsked(true);
+  };
 
   return (
     <section className="dashboard" aria-labelledby="dashboard-heading">
@@ -243,6 +250,20 @@ export default function Dashboard({ sets, day, dailyGoal, quizDue = 0, onOpenSet
                 </table>
               </div>
             </section>
+          )}
+
+          {!starAsked && activity.activeDays >= STAR_ASK_AFTER_DAYS && (
+            <aside className="notice star-ask" aria-label="Support BlankLearn">
+              <span>
+                Finding BlankLearn useful? It's free and open source, and a star on GitHub helps other students find it.{' '}
+                <a href={REPO_URL} target="_blank" rel="noreferrer noopener" onClick={closeStarAsk}>
+                  Star on GitHub
+                </a>
+              </span>
+              <button type="button" className="notice-dismiss" onClick={closeStarAsk} aria-label="No thanks, don't ask again">
+                ×
+              </button>
+            </aside>
           )}
         </>
       )}

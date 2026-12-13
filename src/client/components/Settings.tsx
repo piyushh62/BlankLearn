@@ -553,6 +553,9 @@ export default function Settings({ section, onSection, settings, onChange, setCo
                 <a className="btn btn-link" href={SOURCE_URL} target="_blank" rel="noreferrer noopener">
                   Source code
                 </a>
+                <a className="btn btn-link" href={SOURCE_URL} target="_blank" rel="noreferrer noopener">
+                  Star on GitHub
+                </a>
               </Row>
               <div className="settings-prose">
                 <h4 className="settings-sub">Your work</h4>
