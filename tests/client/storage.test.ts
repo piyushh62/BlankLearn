@@ -430,7 +430,9 @@ describe('same-set concurrent edits merge per blank (D1)', () => {
     );
     // Tab B deletes the whole set entry from its older base.
     saveSession({ ...baseSession(), answersBySet: {} }, tabB);
-    expect(loadSession(tabA)?.answersBySet.set000001?.answers).toEqual({ B1000001: 'A-s1', B1000002: 's-two' });
+    // Per blank (D1): tab A's changed answer survives; the blank tab A left
+    // alone takes tab B's deletion.
+    expect(loadSession(tabA)?.answersBySet.set000001?.answers).toEqual({ B1000001: 'A-s1' });
   });
 
   it('takes blanks metadata from the side that changed it', () => {

@@ -847,7 +847,9 @@ describe('mergeStoredText session merges per blank (D1)', () => {
     // This write deletes set000001 and edits a different blank of set000002.
     const next = sessText({}, { set000002: setEntry({ B1: 't-one', B2: 'B-t2' }) });
     const result = merged(base, current, next);
-    expect(result.answersBySet.set000001.answers).toEqual({ B1: 'A-one', B2: 'two' });
+    // Per blank (D1): the stored side's changed answer survives; the blank it
+    // left alone takes this write's deletion.
+    expect(result.answersBySet.set000001.answers).toEqual({ B1: 'A-one' });
     expect(result.answersBySet.set000002.answers).toEqual({ B1: 'A-t1', B2: 'B-t2' });
   });
 
@@ -992,7 +994,8 @@ describe('deletion epoch (D2)', () => {
   }, 30_000);
 
   it('treats restore like clear: a stale tab cannot write over restored data', async () => {
-    const KEY = 'blanklearn:epoch-restore:v1';
+    // A key the backup allow-list accepts (restore drops unknown keys).
+    const KEY = 'blanklearn:library-sort';
     vi.resetModules();
     const stale = await import('../../src/client/clientStorage');
     await stale.initClientStorage();
