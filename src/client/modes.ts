@@ -32,6 +32,9 @@ export type ScoredGameId = (typeof SCORED_GAMES)[number];
 export const isScoredGame = (id: string): id is ScoredGameId => (SCORED_GAMES as readonly string[]).includes(id);
 
 /** In-app addresses the AI may open (open_screen) or put on a choice button. */
+/** A game time kept in tenths of a second, as learners read it ("4.2s"). */
+export const formatTenths = (tenths: number) => `${(tenths / 10).toFixed(1)}s`;
+
 export const IN_APP_HREF = new RegExp(
   `^#\\/(?:library|review|dashboard|ask|create|settings(?:\\/(?:general|study|data|ai|about))?|folder\\/[a-z0-9]{1,40}|note\\/[a-z0-9]{1,40}|quiz\\/[a-z0-9]{1,40}|deck\\/[a-z0-9]{1,40}|set\\/[0-9a-z]{1,40}(?:\\/(?:${SET_MODE_IDS.join('|')}))?)?$`
 );

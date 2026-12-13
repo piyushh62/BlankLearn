@@ -10,16 +10,18 @@ import type { ExamSettings } from '../exam';
 import { mediaAssetsForMarkdown, mediaIdsIn, restoreMediaAssets, sweepOrphanMediaSoon } from '../media';
 import { addAttempt, loadProgress, updateStoredProgress, withGameBest, type SetProgress } from '../studyStore';
 import { testOutcomes } from '../testOutcomes';
-import Flashcards from './Flashcards';
-import Learn from './Learn';
-import Match, { formatTenths } from './Match';
 import NavIcon from './NavIcon';
 import ProgressPanel from './ProgressPanel';
-import SetCards from './SetCards';
 import type { OnAsk } from '../ai/ask';
 import type { AiSettings } from '../ai/connections';
-import { isScoredGame, type ScoredGameId, type StudyModeId } from '../modes';
+import { formatTenths, isScoredGame, type ScoredGameId, type StudyModeId } from '../modes';
 
+// The three original modes are screens of their own too; lazily loaded
+// like Recall so a first visit to Home does not download every mode.
+const Flashcards = lazy(() => import('./Flashcards'));
+const Learn = lazy(() => import('./Learn'));
+const Match = lazy(() => import('./Match'));
+const SetCards = lazy(() => import('./SetCards'));
 // Recall's Markdown/math renderer is large and this mode is opened rarely.
 const Recall = lazy(() => import('./Recall'));
 // Practice test is a whole screen of its own; loading it lazily like Recall
@@ -279,6 +281,7 @@ export function SetCardList({
   const toggleStar = useCallback((id: string) => updateProgress((p) => ({ ...p, starred: toggle(p.starred, id) })), [updateProgress]);
   if (cards === null || !source) return null;
   return (
+    <Suspense fallback={<CardsLoading />}>
     <SetCards
       cards={cards}
       starred={progress.starred}
@@ -335,6 +338,7 @@ export function SetCardList({
         return downloadTextFile(`${stem}.blanklearn.json`, backup) ? null : blocked;
       }}
     />
+    </Suspense>
   );
 }
 
@@ -543,6 +547,7 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
 
   if (mode === 'flashcards') {
     return (
+      <Suspense fallback={<CardsLoading />}>
       <Flashcards
         cards={cards}
         totalCards={study.totalCards}
@@ -558,10 +563,12 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
         focus={flashFocus}
         onClearFocus={() => setFlashFocus(null)}
       />
+      </Suspense>
     );
   }
   if (mode === 'learn') {
     return (
+      <Suspense fallback={<CardsLoading />}>
       <Learn
         source={source}
         cards={cards}
@@ -572,6 +579,7 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
         onRoundDone={(round) => updateProgress((p) => addAttempt(p, { at: Date.now(), mode: 'learn', ...round }))}
         onAsk={onAsk}
       />
+      </Suspense>
     );
   }
   if (mode === 'test') {
@@ -681,10 +689,12 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
     );
   }
   return (
-    <Match
-      cards={cards}
-      best={progress.matchBest}
-      onFinish={(tenths) => updateProgress((p) => ({ ...p, matchBest: p.matchBest === null ? tenths : Math.min(p.matchBest, tenths) }))}
-    />
+    <Suspense fallback={<CardsLoading />}>
+      <Match
+        cards={cards}
+        best={progress.matchBest}
+        onFinish={(tenths) => updateProgress((p) => ({ ...p, matchBest: p.matchBest === null ? tenths : Math.min(p.matchBest, tenths) }))}
+      />
+    </Suspense>
   );
 }

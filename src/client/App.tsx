@@ -21,7 +21,10 @@ import { useExerciseSession } from './useExerciseSession';
 import { useGrading } from './useGrading';
 import { useNavigation } from './useNavigation';
 import { useAskAi } from './useAskAi';
-import SetPage, { useSetExam } from './components/SetPage';
+import { useSetExam } from './useSetExam';
+
+// The set screen (and the modes it pulls in) loads only when a set opens.
+const SetPage = lazy(() => import('./components/SetPage'));
 import Sidebar, { CrumbRow, StatusAlerts } from './components/Sidebar';
 import { COARSE_POINTER, LABELLED_FROM_PX, MOD_KEY, MAX_SOURCE_CHARS, PASTE_CUT_NOTICE, idForSource, restoredSetId, shouldUseIconRail, useApiOnline, useMediaQuery, useRailOpen, useTheme, useTodayNumber, type View } from './appShared';
 
@@ -599,6 +602,20 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
           )}
 
           {showSet && exercise && generationInput && (
+            <ChunkBoundary compact>
+              <Suspense
+                fallback={
+                  <section className="card sheet is-loading" aria-busy="true" aria-labelledby="loading-set-heading">
+                    <h2 id="loading-set-heading" className="sr-only">
+                      Loading set
+                    </h2>
+                    <div className="skeleton skeleton-title" />
+                    <div className="skeleton" />
+                    <div className="skeleton" />
+                    <div className="skeleton short" />
+                  </section>
+                }
+              >
             <SetPage
               mode={mode}
               quizTitle={quizTitle}
@@ -654,6 +671,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
               handleAnswerChange={handleAnswerChange}
               handleEnterNext={handleEnterNext}
             />
+              </Suspense>
+            </ChunkBoundary>
           )}
         </main>
         <Toast toast={toast} onDismiss={dismissToast} />
