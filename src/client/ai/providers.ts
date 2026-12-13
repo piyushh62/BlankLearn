@@ -1196,7 +1196,7 @@ async function* streamResponse(
       throw new UnreachableError(unreachable);
     }
     const { events } = parseSse(`${bodyText}\n\n`);
-    yield* handle([...drain(events), ...reader.finish()]);
+    if (yield* handle([...drain(events), ...reader.finish()])) return;
     yield* endOfBody();
     return;
   }
@@ -1218,7 +1218,7 @@ async function* streamResponse(
       buffer = rest;
       if (yield* handle(drain(events))) return;
       if (done) {
-        yield* handle(reader.finish());
+        if (yield* handle(reader.finish())) return;
         // No finish reason and no done marker: what arrived has been yielded.
         // Text alone is kept, marked unterminated; a started tool call or an
         // empty reply still fails rather than passing off as complete.

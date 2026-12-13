@@ -151,6 +151,40 @@ describe('tool calls in streamed replies (AI-4)', () => {
     expect(anthropic.at(-1)).toEqual({ type: 'unterminated' });
   });
 
+  it('treats a [DONE]-terminated reply as finished whether or not the response has a stream body', async () => {
+    const wire = data({ choices: [{ delta: { content: 'Whole' } }] }) + 'data: [DONE]\n\n';
+    const streamed = await events(req('groq'), sse([wire]));
+    const noBody = { ok: true, status: 200, headers: new Headers(), body: null, text: async () => wire } as unknown as Response;
+    const buffered = await events(req('groq'), noBody);
+    expect(streamed).toEqual([{ type: 'text', text: 'Whole' }]);
+    expect(buffered).toEqual(streamed);
+  });
+
+  it('a Stop after some text is an abort, never an unterminated reply', async () => {
+    const encoder = new TextEncoder();
+    const controller = new AbortController();
+    const fetcher = (async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(data({ choices: [{ delta: { content: 'Half' } }] })));
+            init.signal?.addEventListener('abort', () => c.error(new DOMException('Aborted', 'AbortError')));
+          }
+        }),
+        { status: 200 }
+      )) as unknown as typeof fetch;
+    const seen: StreamEvent[] = [];
+    const reading = (async () => {
+      for await (const e of streamEvents(req('groq'), controller.signal, fetcher)) {
+        seen.push(e);
+        if (e.type === 'text') controller.abort();
+      }
+    })();
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    expect(text(seen)).toBe('Half');
+    expect(seen.some((e) => e.type === 'unterminated')).toBe(false);
+  });
+
   it('turns an error event into a readable AiError without the key', async () => {
     const stream = sse([data({ type: 'error', error: { type: 'overloaded_error', message: `Overloaded for ${KEY}` } })]);
     const err = await events(req('anthropic'), stream).catch((e: unknown) => e);
