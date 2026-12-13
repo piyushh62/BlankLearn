@@ -105,7 +105,7 @@ test('every question type answered correctly scores full marks', async ({ page }
 
   // The set page remembers the best percentage.
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText(`best 100%`)).toBeVisible();
+  await expect(page.locator('.mode-card-stat').filter({ hasText: 'best 100%' })).toBeVisible();
 });
 
 test('a wrong written answer gets its correction, then Retake missed fixes it', async ({ page }) => {

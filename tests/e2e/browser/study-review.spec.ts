@@ -16,6 +16,9 @@ async function missFirstCardInFlashcards(page: Page, setId: string) {
   await page.getByRole('button', { name: /Again/ }).click();
 }
 
+/** The Progress panel due count, a dt/dd pair ("Due today" / number). */
+const dueToday = (page: Page) => page.locator('dt:has-text("Due today") + dd');
+
 async function answerReview(page: Page, text: string) {
   const input = page.locator('form.learn-written .learn-input');
   await input.fill(text);
@@ -30,7 +33,7 @@ test.beforeEach(async ({ page }) => {
 test('nothing due shows the empty state and no sidebar badge', async ({ page }) => {
   const { setId } = await createSetViaHome(page);
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText(/Due today 0/)).toBeVisible();
+  await expect(dueToday(page)).toHaveText('0');
   await expect(page.getByRole('button', { name: /Review due \(\d+\)/ })).toHaveCount(0);
 
   await page.goto('/#/review');
@@ -42,13 +45,13 @@ test('a card missed today is due when the learner returns, and clears when revie
   const { setId } = await createSetViaHome(page);
   await missFirstCardInFlashcards(page, setId);
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText(/Due today 0/)).toBeVisible();
+  await expect(dueToday(page)).toHaveText('0');
 
   // Two days later the missed cloze card is due everywhere it is counted.
   await page.clock.setSystemTime(new Date(Date.now() + 2 * DAY_MS));
   await page.goto(`/${setHash(setId)}`);
   await expect(page.getByRole('button', { name: 'Review due (1)' })).toBeVisible();
-  await expect(page.getByText(/Due today 1/)).toBeVisible();
+  await expect(dueToday(page)).toHaveText('1');
   await page.goto('/#/study');
   await expect(page.locator('main')).toContainText('1 card due for review');
 

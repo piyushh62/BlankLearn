@@ -22,7 +22,7 @@ test('write what you remember, see what you left out, then recall it all', async
 
   // Score and the left-out terms are shown straight away.
   await expect(page.getByRole('heading', { name: 'You recalled 60% of the terms.' })).toBeVisible();
-  await expect(page.locator('[role="status"]')).toContainText('3 / 5');
+  await expect(page.locator('.display-num')).toHaveText('3 / 5');
   await expect(page.locator('main')).toContainText('Stomata');
   await expect(page.locator('main')).toContainText('Chloroplast');
 
@@ -36,10 +36,10 @@ test('write what you remember, see what you left out, then recall it all', async
   await page.getByRole('button', { name: 'Check what I recalled' }).click();
 
   await expect(page.getByRole('heading', { name: 'Everything recalled, in 2 rounds.' })).toBeVisible();
-  await expect(page.locator('[role="status"]')).toContainText('5 / 5');
+  await expect(page.locator('.display-num')).toHaveText('5 / 5');
 
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText('best 100%')).toBeVisible();
+  await expect(page.locator('.mode-card-stat').filter({ hasText: 'best 100%' })).toBeVisible();
 });
 
 test('a one-term recall scores honestly and offers flashcards for the rest', async ({ page }) => {
