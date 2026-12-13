@@ -76,18 +76,21 @@ test('keyboard rating: 3 rates, z undoes, s stars', async ({ page }) => {
   await flashCard(page).click();
   await page.keyboard.press('3');
   await expect(flashCount(page)).toHaveText('2 / 5');
+  await page.waitForTimeout(300);
   // Rating again from the keyboard, without clicking anything first.
   await flashCard(page).click();
   await page.keyboard.press('1');
   await expect(flashCount(page)).toHaveText('3 / 5');
+  await page.waitForTimeout(300);
   // Undo brings the last card back.
   await page.keyboard.press('z');
   await expect(flashCount(page)).toHaveText('2 / 5');
-  // The shortcut listener re-registers after undo changes the card; give it
-  // a beat so the next key press is not racing the effect.
+  // The shortcut listener re-registers after each sort changes the card;
+  // give it a beat so the next key press is not racing the effect.
   await page.waitForTimeout(300);
   // Star the current card from the keyboard (flip first, as a learner would).
   await flashCard(page).click();
+  await page.waitForTimeout(300);
   await page.keyboard.press('s');
   await expect(page.getByRole('button', { name: 'Star this card' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -163,14 +166,14 @@ test('an edited card term shows up in the deck', async ({ page }) => {
   const seen: string[] = [];
   for (let i = 0; i < 5; i++) {
     await expect(flashCount(page)).toHaveText(`${i + 1} / 5`);
-    const front = await flashCard(page).innerText();
+    const front = (await announce(page).innerText()).trim();
     seen.push(front);
     await flashCard(page).click();
     // Wait for the flip to render before reading the back face.
     await expect
-      .poll(async () => (await flashCard(page).innerText()) !== front)
+      .poll(async () => (await announce(page).innerText()).trim() !== front)
       .toBe(true);
-    seen.push(await flashCard(page).innerText());
+    seen.push((await announce(page).innerText()).trim());
     await rate(page, /Good/);
   }
   expect(seen.join('\n')).toContain('Glucose-X');
