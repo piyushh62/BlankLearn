@@ -7,6 +7,7 @@ import {
   STORAGE_KEY,
   type PersistedSession
 } from '../../src/client/storage';
+import { carryAnswers } from '../../src/client/blankEdits';
 import { GENERATION_INPUT, makeGenerateResponse, makeGradeResponse } from './fixtures';
 
 function validSession(): Omit<PersistedSession, 'version'> {
@@ -153,6 +154,23 @@ describe('session persistence', () => {
     expect(parsed?.sourceMarkdown).toBe(GENERATION_INPUT.sourceMarkdown);
     expect(parsed?.exercise).toBeNull();
     expect(parsed?.grade).toBeNull();
+  });
+
+  it('keeps the open set\'s typed answers when its exercise came from an older engine', () => {
+    const session = { ...validSession(), setId: 'openset1' };
+    const exercise = { ...session.exercise!, algorithmVersion: 'blanklearn-cloze-v0' };
+    const parsed = parsePersistedSession(serializeSession({ ...session, exercise }));
+    expect(parsed?.answersBySet.openset1?.answers).toEqual(session.answers);
+    // Restoring follows ranges, so a blank the new engine adds in front cannot shift an answer.
+    const [first] = exercise.blanks;
+    const after = [{ ...first!, blankId: 'BL000001', range: { start: 0, end: 1 } }, { ...first!, blankId: 'BL000002' }];
+    const saved = parsed!.answersBySet.openset1!;
+    expect(carryAnswers(saved.blanks, saved.answers, after)).toEqual({ BL000001: '', BL000002: 'mitochondria' });
+    // Answers the learner cleared stay cleared.
+    const cleared = parsePersistedSession(
+      serializeSession({ ...session, exercise, answers: { BL000001: '' }, answersBySet: { openset1: saved } })
+    );
+    expect(cleared?.answersBySet.openset1).toBeUndefined();
   });
 
   it('drops an exercise whose blanks lack the fields the page renders, keeping the source', () => {
