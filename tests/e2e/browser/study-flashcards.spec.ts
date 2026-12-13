@@ -52,22 +52,19 @@ test('sorting a pass: Again, Good, done summary, study-the-rest, set-page progre
 
   // The set page counts the known cards.
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText('4 OF 5 KNOWN')).toBeVisible();
+  await expect(page.getByText(/4 of 5 known/i)).toBeVisible();
 
-  // Study just the still-learning card, then finish it as known.
-  await openFlashcards(page, setId);
-  await page.getByRole('button', { name: 'Restart all' }).click();
-  await flashCard(page).click();
-  await rate(page, /Again/);
-  for (let i = 0; i < 4; i++) {
-    await flashCard(page).click();
-    await rate(page, /Good/);
-  }
+  // Reopening shows the done summary; study just the still-learning card.
+  await openMode(page, setId, 'flashcards');
+  await expect(page.getByRole('heading', { name: /Pass done/ })).toBeVisible();
   await page.getByRole('button', { name: /Study the 1 still learning/ }).click();
   await expect(flashCount(page)).toHaveText('1 / 1');
   await flashCard(page).click();
   await rate(page, /Good/);
   await expect(page.getByRole('heading', { name: /Pass done: 1 known, 0 still learning/ })).toBeVisible();
+
+  await page.goto(`/${setHash(setId)}`);
+  await expect(page.getByText(/5 of 5 known/i)).toBeVisible();
 });
 
 test('keyboard rating: 3 rates, z undoes, s stars', async ({ page }) => {
@@ -83,7 +80,8 @@ test('keyboard rating: 3 rates, z undoes, s stars', async ({ page }) => {
   // Undo brings the last card back.
   await page.keyboard.press('z');
   await expect(flashCount(page)).toHaveText('2 / 5');
-  // Star the current card from the keyboard.
+  // Star the current card from the keyboard (flip first, as a learner would).
+  await flashCard(page).click();
   await page.keyboard.press('s');
   await expect(page.getByRole('button', { name: 'Star this card' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -156,13 +154,15 @@ test('an edited card term shows up in the deck', async ({ page }) => {
   await expect(page.getByText('Glucose-X')).toBeVisible();
 
   await openFlashcards(page, setId);
-  const fronts: string[] = [];
+  const seen: string[] = [];
   for (let i = 0; i < 5; i++) {
-    fronts.push((await announce(page).innerText()).trim());
+    await expect(flashCount(page)).toHaveText(`${i + 1} / 5`);
+    seen.push((await announce(page).innerText()).trim());
     await flashCard(page).click();
+    seen.push((await announce(page).innerText()).trim());
     await rate(page, /Good/);
   }
-  expect(fronts.join('\n')).toContain('Glucose-X');
+  expect(seen.join('\n')).toContain('Glucose-X');
 });
 
 test('phone width: flashcards flip, sort, and do not scroll sideways', async ({ page }) => {
@@ -170,7 +170,7 @@ test('phone width: flashcards flip, sort, and do not scroll sideways', async ({ 
   const { setId } = await createSetViaHome(page);
   await openFlashcards(page, setId);
   await expectNoHorizontalScroll(page, 'Flashcards before flip');
-  await flashCard(page).tap();
+  await flashCard(page).click();
   await expect(announce(page)).not.toHaveText('');
   await rate(page, /Good/);
   await expect(flashCount(page)).toHaveText('2 / 5');

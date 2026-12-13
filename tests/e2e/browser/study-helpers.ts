@@ -56,21 +56,26 @@ export async function silence(page: Page): Promise<void> {
     const w = window as unknown as Record<string, unknown>;
     const spoken: string[] = [];
     w.__spoken = spoken;
-    w.speechSynthesis = {
-      speak(utterance: unknown) {
-        const text = (utterance as { text?: unknown })?.text;
-        spoken.push(typeof text === 'string' ? text : String(utterance ?? ''));
-      },
-      cancel() {},
-      getVoices() {
-        return [{ lang: 'en-US', name: 'Test voice', default: true, localService: true, voiceURI: 'test' }];
-      },
-      speaking: false,
-      pending: false,
-      paused: false,
-      addEventListener() {},
-      removeEventListener() {}
-    };
+    // window.speechSynthesis is getter-only in Chromium: a plain assignment
+    // silently fails and the real engine stays. defineProperty replaces it.
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        speak(utterance: unknown) {
+          const text = (utterance as { text?: unknown })?.text;
+          spoken.push(typeof text === 'string' ? text : String(utterance ?? ''));
+        },
+        cancel() {},
+        getVoices() {
+          return [{ lang: 'en-US', name: 'Test voice', default: true, localService: true, voiceURI: 'test' }];
+        },
+        speaking: false,
+        pending: false,
+        paused: false,
+        addEventListener() {},
+        removeEventListener() {}
+      }
+    });
     HTMLMediaElement.prototype.play = function play() {
       return Promise.resolve();
     };
@@ -95,8 +100,8 @@ export async function silence(page: Page): Promise<void> {
         return Promise.resolve(null);
       }
     }
-    w.AudioContext = FakeAudioContext;
-    w.webkitAudioContext = FakeAudioContext;
+    Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
+    Object.defineProperty(window, 'webkitAudioContext', { configurable: true, value: FakeAudioContext });
   });
 }
 
