@@ -33,7 +33,8 @@ export default defineConfig({
     {
       command: `npm run dev:client -- --port ${web} --strictPort`,
       url: `http://localhost:${web}`,
-      env: { PORT: api },
+      // BLANKLEARN_SILENT stubs speechSynthesis in the page (vite.config.ts); --mute-audio covers the rest.
+      env: { PORT: api, BLANKLEARN_SILENT: '1' },
       reuseExistingServer: !process.env.CI,
       timeout: 120_000
     },
