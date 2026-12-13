@@ -34,7 +34,7 @@ test('nothing due shows the empty state and no sidebar badge', async ({ page }) 
   const { setId } = await createSetViaHome(page);
   await page.goto(`/${setHash(setId)}`);
   await expect(dueToday(page)).toHaveText('0');
-  await expect(page.getByRole('button', { name: /Review \(\d+ due\)/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Review \d+ due/ })).toHaveCount(0);
 
   await page.goto('/#/review');
   await expect(page.getByRole('heading', { name: 'Nothing due today.' })).toBeVisible();
@@ -53,7 +53,9 @@ test('a card missed today is due when the learner returns, and clears when revie
   await page.clock.setSystemTime(new Date(Date.now() + 2 * DAY_MS));
   await page.reload();
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByRole('button', { name: 'Review (1 due)' })).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /Review 1 due/ })
+  ).toBeVisible();
   await expect(dueToday(page)).toHaveText('1');
   await page.goto('/#/study');
   await expect(page.locator('main')).toContainText('1 card due for review');
