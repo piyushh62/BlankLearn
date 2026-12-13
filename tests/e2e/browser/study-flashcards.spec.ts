@@ -166,14 +166,13 @@ test('an edited card term shows up in the deck', async ({ page }) => {
   const seen: string[] = [];
   for (let i = 0; i < 5; i++) {
     await expect(flashCount(page)).toHaveText(`${i + 1} / 5`);
-    const front = (await announce(page).innerText()).trim();
-    seen.push(front);
+    // The card button's label says which face is showing; wait for the front
+    // face, read it, flip, wait for the back face, read that.
+    await expect(flashCard(page)).toHaveAttribute('aria-label', 'Flip card');
+    seen.push(await flashCard(page).innerText());
     await flashCard(page).click();
-    // Wait for the flip to render before reading the back face.
-    await expect
-      .poll(async () => (await announce(page).innerText()).trim() !== front)
-      .toBe(true);
-    seen.push((await announce(page).innerText()).trim());
+    await expect(flashCard(page)).toHaveAttribute('aria-label', 'Show front');
+    seen.push(await flashCard(page).innerText());
     await rate(page, /Good/);
   }
   expect(seen.join('\n')).toContain('Glucose-X');
