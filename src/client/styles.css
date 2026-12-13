@@ -1469,6 +1469,7 @@ kbd + kbd { margin-left: 2px; }
    so the tap area grows but nothing around them moves. `:root` lifts these
    over the feature CSS, which loads after this file. */
 @media (pointer: coarse) {
+  .blank-input, .cloze-document :is(h1, h2, h3) .blank-input, .q-input { font-size: 16px; }
   :root :is(.btn, .btn-sm, .lib-tab, .model-picker, .settings-nav-item, select) { min-height: 44px; }
   :root .btn-link { min-width: 44px; min-height: 44px; padding-block: 0; margin-block: -10px; }
   :root .crumb-link { min-width: 44px; min-height: 44px; padding-block: 12px; margin-block: -12px; }

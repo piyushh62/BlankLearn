@@ -1,10 +1,13 @@
-import { useId, useMemo, useRef, useState } from 'react';
-import { MAX_CARDS } from '../../core/facts';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { MAX_CARDS, type CardEdits } from '../../core/facts';
+import { idForSource } from '../appShared';
 import { MAX_SET_BACKUP_FILE_BYTES, parseBackup, parseImport, usableImportCards, type CardPair, type CardSeparator, type ImportOptions, type SetBackup, type TermSeparator } from '../cardIO';
 import type { ImportedCardGroup, ImportedNoteFile, SkippedItem } from '../importFiles';
 import { capTextGrowth } from '../capText';
 import { restoreMediaAssets } from '../media';
+import { readRecent } from '../recent';
 import { decodeTextFile } from '../readNotes';
+import { loadProgress, type SetProgress } from '../studyStore';
 
 // The import-file parsers (Anki, Markdown zips, Quizlet detection) load only
 // when a file is opened or detection is asked for, like pdf.js for PDFs.
@@ -37,6 +40,38 @@ type FilePreview =
   | { kind: 'anki'; groups: ImportedCardGroup[]; skipped: SkippedItem[] }
   | { kind: 'notes'; notes: ImportedNoteFile[]; skipped: SkippedItem[] };
 
+const editsCount = (e: CardEdits) => (e.added?.length ?? 0) + (e.deleted?.length ?? 0) + Object.keys(e.changed ?? {}).length;
+
+const hasLocalStudyData = (p: SetProgress) =>
+  editsCount(p.edits) > 0 ||
+  p.starred.length > 0 ||
+  p.known.length > 0 ||
+  p.learning.length > 0 ||
+  Object.keys(p.mastery).length > 0 ||
+  Object.keys(p.review).length > 0 ||
+  p.attempts.length > 0 ||
+  p.testBest !== null ||
+  p.matchBest !== null ||
+  Boolean(p.testDraft || p.recallDraft);
+
+/**
+ * The existing set a library backup would land on (same notes, so the same
+ * id), when restoring it would change progress or hand edits already in
+ * this browser. Without local data there is nothing to lose, and a backup
+ * that changes nothing just opens the set: both restore at once, as before.
+ */
+function backupConflict(backup: SetBackup): { title: string } | null {
+  const list = readRecent() ?? [];
+  const setId = idForSource(list, backup.sourceMarkdown);
+  const existing = list.find((row) => row.id === setId);
+  if (!existing) return null;
+  const local = loadProgress(setId);
+  if (!hasLocalStudyData(local)) return null;
+  const editsDiffer = JSON.stringify(backup.edits) !== JSON.stringify(local.edits);
+  if (!backup.progress && !editsDiffer) return null;
+  return { title: existing.title };
+}
+
 const cardCount = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`;
 
 const SET_FULL = `This set is full (${MAX_CARDS} cards at most). Delete cards or import into another set.`;
@@ -57,9 +92,21 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
   const [options, setOptions] = useState<ImportOptions>({ term: 'tab', card: 'newline', customTerm: ' - ', customCard: '\n\n' });
   const [error, setError] = useState<string | null>(null);
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
+  const [backupPreview, setBackupPreview] = useState<{ backup: SetBackup; existingTitle: string } | null>(null);
   const [detectedNote, setDetectedNote] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  // Sequence of the newest file read / detection started here. Anything a
+  // slower earlier read finishes is stale once a newer pick, edit or
+  // separator choice has bumped it, and must not replace the newer state.
+  const opRef = useRef(0);
+  useEffect(() => () => { opRef.current += 1; }, []);
+  const invalidatePending = () => {
+    opRef.current += 1;
+    setReading(false);
+    return opRef.current;
+  };
+  const isCurrent = (op: number) => op === opRef.current;
   const id = useId();
   const parsed = useMemo(() => parseImport(text, options), [text, options]);
   // The preview counts only rows that survive saving (no answer stated in the
@@ -88,8 +135,9 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
   const flatUsable = useMemo(() => usableImportCards(usableGroups.flatMap((g) => g.cards), existing), [usableGroups, existing]);
   const groupTooMany = !filePreview || filePreview.kind !== 'anki' ? null : onImportMany ? (usableGroups.map((g) => overCapacity(g.cards.length, room)).find(Boolean) ?? null) : overCapacity(flatUsable.cards.length, room);
 
-  const detectQuizlet = async (source: string) => {
+  const detectQuizlet = async (source: string, op: number) => {
     const { detectQuizletImport } = await loadImportFiles();
+    if (!isCurrent(op)) return false;
     const detected = detectQuizletImport(source);
     if (!detected.cards.length) return false;
     setOptions(detected.options);
@@ -101,21 +149,26 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
 
   const openFile = async (picked: File | undefined) => {
     if (!picked) return;
+    const op = invalidatePending();
     setError(null);
     setDetectedNote(null);
     setFilePreview(null);
+    setBackupPreview(null);
     if (/\.(apkg|zip)$/i.test(picked.name)) {
       setReading(true);
       let ImportFileErrorCtor: typeof import('../importFiles').ImportFileError | undefined;
       try {
         const { parseImportZip, ImportFileError, MAX_IMPORT_FILE_BYTES } = await loadImportFiles();
+        if (!isCurrent(op)) return;
         ImportFileErrorCtor = ImportFileError;
         if (picked.size > MAX_IMPORT_FILE_BYTES) {
           setError(`${picked.name} is ${(picked.size / 1024 / 1024).toFixed(1)} MB; the limit is 10 MB.`);
           return;
         }
         const bytes = new Uint8Array(await picked.arrayBuffer());
+        if (!isCurrent(op)) return;
         const parsedZip = await parseImportZip(bytes, picked.name.replace(/\.[^.]+$/, ''));
+        if (!isCurrent(op)) return;
         if (parsedZip.kind === 'notes') {
           if (!onImportNotes) {
             setError(`${picked.name} is a Markdown export. It imports as notes from the Library — one note per file, folders kept.`);
@@ -126,9 +179,11 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
           setFilePreview({ kind: 'anki', groups: parsedZip.groups, skipped: parsedZip.skipped });
         }
       } catch (err) {
-        setError(ImportFileErrorCtor && err instanceof ImportFileErrorCtor ? `${picked.name} ${err.message}.` : `Couldn't read ${picked.name}.`);
+        if (isCurrent(op)) {
+          setError(ImportFileErrorCtor && err instanceof ImportFileErrorCtor ? `${picked.name} ${err.message}.` : `Couldn't read ${picked.name}.`);
+        }
       } finally {
-        setReading(false);
+        if (isCurrent(op)) setReading(false);
       }
       return;
     }
@@ -143,15 +198,31 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
       setError(`${picked.name} is ${Math.ceil(picked.size / 1024)} KB; the limit is ${limit}.`);
       return;
     }
-    const content = decodeTextFile(new Uint8Array(await picked.arrayBuffer())).replace(/^\uFEFF/, '');
+    let content: string;
+    try {
+      content = decodeTextFile(new Uint8Array(await picked.arrayBuffer())).replace(/^\uFEFF/, '');
+    } catch {
+      if (isCurrent(op)) setError(`Couldn’t read ${picked.name}. Pick the file again or paste the cards.`);
+      return;
+    }
+    if (!isCurrent(op)) return;
     if (content.includes('\u0000')) {
       setError(`${picked.name} doesn't look like a text file.`);
       return;
     }
     const backup = /\.json$/i.test(picked.name) ? parseBackup(content) : null;
     if (backup) {
-      if (onBackup) onBackup(backup);
-      else {
+      if (onBackup) {
+        // Library restore can land on a set already here. When that set has
+        // progress or hand edits the restore would change, preview it and
+        // wait for a confirm instead of overwriting silently.
+        const conflict = backupConflict(backup);
+        if (conflict) {
+          setBackupPreview({ backup, existingTitle: conflict.title });
+          return;
+        }
+        onBackup(backup);
+      } else {
         // A backup's cards skip the preview, so check they fit before adding them.
         const full = overCapacity(backup.cards.length, room, 'backup');
         if (full) setError(full);
@@ -169,9 +240,21 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
     }
     if (/\.csv$/i.test(picked.name)) setOptions((o) => ({ ...o, term: 'comma', card: 'newline' }));
     else if (/\.tsv$/i.test(picked.name)) setOptions((o) => ({ ...o, term: 'tab', card: 'newline' }));
-    else if (/\.txt$/i.test(picked.name)) void detectQuizlet(content);
-    if (askTitle && !title) setTitle(picked.name.replace(/\.[^.]+$/, ''));
+    else if (/\.txt$/i.test(picked.name)) {
+      void detectQuizlet(content, op).catch(() => {
+        if (isCurrent(op)) setDetectedNote('Choose the separators below to preview this file.');
+      });
+    }
+    // Functional update: a title typed while the file read must not be replaced.
+    if (askTitle) setTitle((t) => t || picked.name.replace(/\.[^.]+$/, ''));
     setText(content);
+  };
+
+  const confirmBackup = () => {
+    if (!backupPreview) return;
+    const { backup } = backupPreview;
+    setBackupPreview(null);
+    onBackup?.(backup);
   };
 
   const importFilePreview = () => {
@@ -224,6 +307,9 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
         spellCheck={false}
         placeholder={'term\tdefinition\nterm\tdefinition\n\nPaste from a spreadsheet or Quizlet Export, or open a .csv, .tsv, .txt, Anki .apkg, Markdown-export .zip or set backup .json. Google Docs: download as .docx and open it as notes.'}
         onChange={(e) => {
+          // Typing is newer than any file read or detection still pending.
+          invalidatePending();
+          setBackupPreview(null);
           // Pasted text is parsed on every keystroke; cap it at the file
           // limit so a huge paste cannot freeze the panel.
           const capped = capTextGrowth(e.target.value, text, MAX_FILE_BYTES);
@@ -239,18 +325,18 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
       <div className="opt-row" role="group" aria-label="Between term and definition">
         <span className="field-label">Between term and definition</span>
         {(Object.keys(TERM_LABEL) as TermSeparator[]).map((sep) => (
-          <button key={sep} type="button" className={`seg${options.term === sep ? ' is-on' : ''}`} aria-pressed={options.term === sep} onClick={() => { setOptions((o) => ({ ...o, term: sep })); setDetectedNote(null); }}>
+          <button key={sep} type="button" className={`seg${options.term === sep ? ' is-on' : ''}`} aria-pressed={options.term === sep} onClick={() => { invalidatePending(); setOptions((o) => ({ ...o, term: sep })); setDetectedNote(null); }}>
             {TERM_LABEL[sep]}
           </button>
         ))}
         {options.term === 'custom' && (
-          <input className="text-input sep-input" aria-label="Custom separator between term and definition" value={options.customTerm} onChange={(e) => setOptions((o) => ({ ...o, customTerm: e.target.value }))} />
+          <input className="text-input sep-input" aria-label="Custom separator between term and definition" value={options.customTerm} onChange={(e) => { invalidatePending(); setOptions((o) => ({ ...o, customTerm: e.target.value })); }} />
         )}
       </div>
       <div className="opt-row" role="group" aria-label="Between cards">
         <span className="field-label">Between cards</span>
         {(Object.keys(CARD_LABEL) as CardSeparator[]).map((sep) => (
-          <button key={sep} type="button" className={`seg${options.card === sep ? ' is-on' : ''}`} aria-pressed={options.card === sep} onClick={() => { setOptions((o) => ({ ...o, card: sep })); setDetectedNote(null); }}>
+          <button key={sep} type="button" className={`seg${options.card === sep ? ' is-on' : ''}`} aria-pressed={options.card === sep} onClick={() => { invalidatePending(); setOptions((o) => ({ ...o, card: sep })); setDetectedNote(null); }}>
             {CARD_LABEL[sep]}
           </button>
         ))}
@@ -259,7 +345,7 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
             className="text-input sep-input"
             aria-label="Custom separator between cards"
             value={options.customCard?.replace(/\n/g, '\\n')}
-            onChange={(e) => setOptions((o) => ({ ...o, customCard: e.target.value.replace(/\\n/g, '\n') }))}
+            onChange={(e) => { invalidatePending(); setOptions((o) => ({ ...o, customCard: e.target.value.replace(/\\n/g, '\n') })); }}
           />
         )}
       </div>
@@ -270,7 +356,9 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
           className="btn btn-link"
           disabled={!text.trim()}
           onClick={() => {
-            void detectQuizlet(text).then((found) => {
+            const op = invalidatePending();
+            void detectQuizlet(text, op).catch(() => false).then((found) => {
+              if (!isCurrent(op)) return;
               if (!found) setDetectedNote("Couldn't detect separators in this text. Set them below by hand.");
             });
           }}
@@ -279,6 +367,26 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
         </button>
       </div>
       {detectedNote && <p className="meta">{detectedNote}</p>}
+
+      {backupPreview && (
+        <div className="import-preview" aria-live="polite">
+          <p className="meta">
+            Backup {'\u201C'}
+            {backupPreview.backup.title || backupPreview.existingTitle}
+            {'\u201D'} — {cardCount(backupPreview.backup.cards.length)}
+            {backupPreview.backup.progress ? ' · saved progress included' : ''}
+          </p>
+          <p className="meta">
+            A set with these notes ({'\u201C'}
+            {backupPreview.existingTitle}
+            {'\u201D'}) already exists. Restoring merges progress and keeps hand edits that exist only here. Where the same card was
+            edited in both copies, the backup’s version takes precedence.
+          </p>
+          <button type="button" className="btn btn-link" onClick={() => setBackupPreview(null)}>
+            Keep existing set
+          </button>
+        </div>
+      )}
 
       {filePreview?.kind === 'anki' && (
         <div className="import-preview" aria-live="polite">
@@ -342,7 +450,7 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
         </div>
       )}
 
-      {text.trim() && !filePreview && (
+      {text.trim() && !filePreview && !backupPreview && (
         <div className="import-preview" aria-live="polite">
           <p className="meta">
             {cardCount(usable.cards.length)}
@@ -360,7 +468,7 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
           {usable.cards.length > 6 && <p className="meta">and {usable.cards.length - 6} more</p>}
         </div>
       )}
-      {tooMany && !filePreview && (text.trim() || room <= 0) && (
+      {tooMany && !filePreview && !backupPreview && (text.trim() || room <= 0) && (
         <p className="field-error" role="alert">
           {tooMany}
         </p>
@@ -377,7 +485,11 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
       )}
       <div className="card-foot">
         <div className="btn-row">
-          {filePreview?.kind === 'notes' ? (
+          {backupPreview ? (
+            <button type="button" className="btn btn-primary" onClick={confirmBackup}>
+              Restore backup
+            </button>
+          ) : filePreview?.kind === 'notes' ? (
             <button type="button" className="btn btn-primary" disabled={filePreview.notes.length === 0} onClick={importFilePreview}>
               Import {filePreview.notes.length} {filePreview.notes.length === 1 ? 'note' : 'notes'}
             </button>

@@ -68,6 +68,8 @@ export type ProviderInfo = {
   filterNonChat?: boolean;
   /** OpenAI's newer models refuse max_tokens. */
   omitMaxTokens?: boolean;
+  /** A fixed text limit for connections that serve a smaller public endpoint. */
+  maxPromptChars?: number;
   /** Model families known to accept tools, when the model list doesn't say. */
   toolModels?: RegExp;
   noToolModels?: RegExp;
@@ -295,11 +297,10 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     short: 'Kilo',
     wire: 'openai-compatible',
     access: 'keyless',
-    // A named model, not a router: kilo-auto/free and openrouter/free sometimes pick
-    // one that thinks for minutes or a tiny one that gets facts wrong (2026-12-11).
-    defaultModel: 'meta/muse-ember-1.1:free',
-    // Usually answer within seconds when the default is busy (2026-12-11).
-    alsoOffer: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-lightning:free'],
+    // Lightning completed the browser's flashcard creation check. Ember can
+    // use its reply budget on reasoning before returning any study content.
+    defaultModel: 'nvidia/nemotron-3.5-lightning:free',
+    alsoOffer: ['meta/muse-ember-1.1:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'],
     keyRequired: false,
     keyPlaceholder: 'not needed',
     note: 'Free models with no account, up to 200 requests an hour. A reply can take a minute to start; if so, try another model. They may keep what you send and train on it, so leave out anything private.',
@@ -318,7 +319,8 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     keyRequired: false,
     keyPlaceholder: 'not needed',
     // Answers only from a hosted site: it refuses pages on localhost (403).
-    // No toolModels: the tool list alone is over its 16,000-character request limit.
+    // No toolModels: the tool list alone is over the Classic endpoint’s limit.
+    maxPromptChars: 16_000,
     note: 'Quick, short answers: one at a time, 45 seconds apart, 100 a day. Too small for long notes, and it can\'t search or change your library. Leave out anything private.',
     baseUrl: 'https://text.pollinations.ai/openai'
   },
@@ -833,10 +835,20 @@ export function createStreamReader(provider: ProviderId): { read: (event: SseEve
     const wire = providerInfo(provider).wire;
 
     if (wire === 'anthropic') {
-      // A whole message (the stream request was ignored) carries its text blocks at once.
+      // A whole message (the stream request was ignored) carries its blocks at once.
       if (Array.isArray(value.content)) {
-        for (const block of value.content) {
-          if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') out.push({ type: 'text', text: block.text });
+        for (const [index, block] of value.content.entries()) {
+          if (!isRecord(block)) continue;
+          if (block.type === 'text' && typeof block.text === 'string') out.push({ type: 'text', text: block.text });
+          if (block.type === 'tool_use' && typeof block.name === 'string') {
+            const id = typeof block.id === 'string' ? block.id : `toolu_${index}`;
+            const args = JSON.stringify(isRecord(block.input) ? block.input : {});
+            out.push(
+              { type: 'tool-call-start', id, name: block.name },
+              { type: 'tool-call-arguments', id, delta: args },
+              { type: 'tool-call-end', call: { id, name: block.name, arguments: args } }
+            );
+          }
         }
         if (typeof value.stop_reason === 'string') out.push({ type: 'finish', reason: value.stop_reason });
         out.push(...finish(), { type: 'done' });
@@ -1026,6 +1038,7 @@ class UnreachableError extends AiError {}
 const STREAM_RETRIES = 2;
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 const MAX_RETRY_WAIT_MS = 20_000;
+const STREAM_INACTIVITY_MS = 120_000;
 
 /** How long to wait before retrying: the Retry-After the provider asked for (capped), else a short backoff. */
 function retryDelayMs(attempt: number, res: Response | null): number {
@@ -1081,9 +1094,45 @@ export async function* streamEvents(
   fetchImpl: typeof fetch = fetch,
   retrySleep?: (ms: number) => Promise<void>
 ): AsyncGenerator<StreamEvent> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(abortReason(signal));
+  if (signal?.aborted) throw abortReason(signal);
+  signal?.addEventListener('abort', abort, { once: true });
+  const timeout = new AiError(`${providerInfo(req.provider).short} hasn’t sent any new output for two minutes. Try again or choose another model.`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const keepAlive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(timeout), STREAM_INACTIVITY_MS);
+  };
+  keepAlive();
+  try {
+    yield* streamEventsWithRetry(req, controller.signal, fetchImpl, retrySleep, keepAlive);
+  } catch (error) {
+    if (controller.signal.reason === timeout) throw timeout;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function* streamEventsWithRetry(
+  req: ChatRequest,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+  retrySleep: ((ms: number) => Promise<void>) | undefined,
+  keepAlive: () => void
+): AsyncGenerator<StreamEvent> {
   const info = providerInfo(req.provider);
   if (info.keyRequired && !req.apiKey.trim()) throw new AiError(`Add your ${info.label} key in Settings first.`);
   if (info.ownEndpoint && !/^https?:\/\//.test(req.baseUrl ?? '')) throw new AiError(`${missingAddress(info)} in Settings first.`);
+  if (info.maxPromptChars !== undefined) {
+    const toolChars = req.tools?.length ? JSON.stringify(req.tools).length : 0;
+    const promptChars = req.messages.reduce((size, turn) => size + turn.content.length, req.system.length + toolChars);
+    if (promptChars > info.maxPromptChars) {
+      throw new AiError(`This is too long for ${info.short}. Shorten the text, remove an attachment, or choose another model.`);
+    }
+  }
   let { url, init } = buildRequest(req);
   let tokenRetried = false;
   const unreachable =
@@ -1094,6 +1143,7 @@ export async function* streamEvents(
   let yielded = false;
   const noteYield = () => {
     yielded = true;
+    keepAlive();
   };
   for (let attempt = 0; ; attempt += 1) {
     let res: Response;
@@ -1296,6 +1346,9 @@ export async function* streamChat(
         continue;
       }
       throw error;
+    }
+    if (!continuing && !part.trim() && lengthLimited(finishReason)) {
+      throw new AiError('This reply hit the provider\'s length limit before writing an answer. Try a model with a larger output limit.');
     }
     const addition = continuing ? continuationAddition(continued, part) : part;
     if (continuing && addition) yield addition;

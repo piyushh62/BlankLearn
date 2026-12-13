@@ -5,6 +5,7 @@ import PracticeTest from '../../src/client/components/PracticeTest';
 import { SAMPLE_MARKDOWN } from '../../src/client/sample';
 import { extractCards, type StudyCard } from '../../src/core/facts';
 import { buildTest, gradeTest } from '../../src/core/study';
+import type { TestRequest } from '../../src/client/api';
 
 const NOTES = `${SAMPLE_MARKDOWN}\n`;
 const CARDS = extractCards(NOTES);
@@ -45,6 +46,26 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('practice test submit', () => {
+  it.each(['notes', 'card edits'] as const)('keeps an unfinished paper after %s change without recording outdated progress', async (changed) => {
+    const calls = installFetch();
+    const onGraded = vi.fn();
+    const request: TestRequest = { sourceMarkdown: NOTES, config: { count: 1, types: ['written'], answerWith: 'term' }, seed: 'draft' };
+    const paper = buildTest(CARDS, request.config, request.seed);
+    const answers = { [paper.questions[0]!.id]: 'my existing answer' };
+    const source = changed === 'notes'
+      ? { sourceMarkdown: NOTES + '\nAn extra study topic.' }
+      : { sourceMarkdown: NOTES, edits: { deleted: [CARDS[0]!.id] } };
+    render(<PracticeTest source={source} cardCount={CARDS.length} draft={{ request, paper, answers }} onGraded={onGraded} />);
+
+    expect(screen.getByText(/Your set changed after you started this test/)).toBeTruthy();
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('my existing answer');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(await screen.findByLabelText('Test result')).toBeTruthy();
+    expect(calls.find((call) => call.url === '/api/test/grade')?.body).toMatchObject({ sourceMarkdown: NOTES, answers });
+    expect(onGraded).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Retake missed' })).toBeNull();
+  });
+
   it('discards the paper and the saved draft so a test that will not grade can be abandoned', async () => {
     installFetch();
     const onDraftChange = vi.fn();

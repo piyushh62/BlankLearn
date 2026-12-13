@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MIN_MATCHING_CUES, type AnswerWith, type PublicQuestion, type QuestionType, type TestAnswer, type TestConfig, type TestPaper, type TestResult } from '../../core/study';
 import { ApiError, fetchTest, gradeTest, type StudySource, type TestRequest } from '../api';
 import Md from './Md';
@@ -85,6 +85,10 @@ export default function PracticeTest({ title, source, cardCount, matchingCues = 
   const keepWorkingRef = useRef<HTMLButtonElement>(null);
   const resultRef = useRef<HTMLElement>(null);
   const paperRef = useRef<HTMLElement>(null);
+  const sourceChanged = useMemo(() => request !== null && (
+    request.sourceMarkdown !== source.sourceMarkdown ||
+    JSON.stringify(request.edits ?? {}) !== JSON.stringify(source.edits ?? {})
+  ), [request, source]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -128,7 +132,7 @@ export default function PracticeTest({ title, source, cardCount, matchingCues = 
       const sent = answers;
       const graded = await gradeTest({ ...request, testId: paper.testId, answers: sent });
       setResult(graded);
-      onGraded(graded, Boolean(request.cardIds));
+      if (!sourceChanged) onGraded(graded, Boolean(request.cardIds));
       // Graded sittings are done: leaving and reopening Test must not resurrect
       // this paper as unfinished and record a second attempt.
       onDraftChange?.(null);
@@ -293,7 +297,7 @@ export default function PracticeTest({ title, source, cardCount, matchingCues = 
             {result.correct} of {result.total} correct{request?.cardIds ? ' (retake)' : ''}
           </p>
           <div className="btn-row">
-            {missed.length > 0 && (
+            {!sourceChanged && missed.length > 0 && (
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void start(missed)}>
                 Retake missed
               </button>
@@ -315,6 +319,11 @@ export default function PracticeTest({ title, source, cardCount, matchingCues = 
         </div>
       )}
       <section className="card sheet test-paper" aria-label="Practice test" ref={paperRef} tabIndex={-1}>
+        {sourceChanged && (
+          <p className="warnings" role="status">
+            Your set changed after you started this test. Scores for this version appear here only. Start a new test to update your study progress.
+          </p>
+        )}
         {paper.questions.map((q, index) => (
           <Question key={q.id} q={q} number={index + 1} answer={answers[q.id]} result={byId.get(q.id)} onAnswer={(v) => set(q.id, v)} onAsk={onAsk} />
         ))}
