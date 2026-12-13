@@ -132,16 +132,23 @@ const SPACELESS_WARNING_MESSAGE =
 const CAPITALISED_WORD_RE = /^\p{Lu}\p{Ll}+$/u;
 
 /** True when the source span holds a real sentence terminator. A dot that ends
- * an abbreviation (`e.g.`, `Dr.`, `etc.`) is not one, so a fragment whose only
- * dots are abbreviations (`... sunlight e.g. energy in plants`) stays a
- * fragment. */
+ * an abbreviation (`e.g.`, `Dr.`) is not one unless it closes the span, so
+ * `... sunlight e.g. energy in plants` stays a fragment while
+ * `... sunlight into vitamin C.` is a sentence. */
 function hasSentenceTerminator(source: string, from: number, to: number): boolean {
   for (let i = from; i < to; i += 1) {
     const ch = source[i] as string;
     if (ch === '!' || ch === '?') return true;
-    if (ch === '.' && isSentenceEndDot(source, i)) return true;
+    if (ch === '.' && (isSentenceEndDot(source, i) || /^["'”’)\]\s]*$/u.test(source.slice(i + 1, to)))) return true;
   }
   return false;
+}
+
+/** True when the text before `index` ends in an abbreviation dot (`e.g. |energy`). */
+function followsAbbreviationDot(source: string, index: number): boolean {
+  let previous = index - 1;
+  while (previous >= 0 && /["'”’)\]\s]/u.test(source[previous] as string)) previous -= 1;
+  return source[previous] === '.' && !isSentenceEndDot(source, previous);
 }
 
 type TokClass = TermTokenClass;
@@ -258,11 +265,6 @@ export function tokenizeNode(node: ParsedTextNode): Tok[] {
   if (cached !== undefined) return cached;
   const toks: Tok[] = [];
   const raw = node.text;
-  const atSentenceBoundary = (index: number): boolean => {
-    const ch = raw[index] as string;
-    // An abbreviation dot (`e.g. energy`, `Dr. Lee`) does not end a sentence.
-    return ch === '.' ? isSentenceEndDot(raw, index) : '.!?;:'.includes(ch);
-  };
   for (const m of raw.matchAll(TOKEN_RE)) {
     const text = m[0];
     if (!text) continue;
@@ -293,10 +295,10 @@ export function tokenizeNode(node: ParsedTextNode): Tok[] {
         while (previous >= 0 && /["'”’)\]]/u.test(raw[previous] as string)) previous -= 1;
         sentenceStart = false;
         if (previous >= 0) {
-          sentenceStart = atSentenceBoundary(previous);
+          sentenceStart = '.!?;:'.includes(raw[previous] as string);
         }
       } else {
-        sentenceStart = atSentenceBoundary(previous);
+        sentenceStart = '.!?;:'.includes(raw[previous] as string);
       }
     }
     const bare = uncharged.replace(/['’ʼ-]/gu, '');
@@ -1503,7 +1505,8 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
       }
       let sentenceEnd = node.range.end;
       for (let j = ti + 1; j < toks.length; j += 1) {
-        if ((toks[j] as Tok).sentenceStart) {
+        // Tokens mark any dot as a boundary; `e.g.` and `Dr.` do not end this one.
+        if ((toks[j] as Tok).sentenceStart && !followsAbbreviationDot(source, (toks[j] as Tok).start)) {
           sentenceEnd = (toks[j] as Tok).start;
           break;
         }

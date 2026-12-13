@@ -102,6 +102,16 @@ describe('D6: determiner-less capitalised subject', () => {
     expect(surfaces('Mitochondria produce energy, i.e. ATP, during respiration')).not.toContain('Mitochondria');
     // With a real final terminator the same shape blanks its subject again.
     expect(surfaces('Chloroplast converts sunlight e.g. energy in plants.')).toContain('Chloroplast');
+    expect(surfaces('Chloroplast converts sunlight into vitamin C.')).toContain('Chloroplast');
+  });
+
+  it('still starts a new sentence after a single letter or "etc."', () => {
+    // The abbreviation rule belongs to the bare-subject check only. Applied to
+    // every note, it ran these sentences together and lost both answers.
+    const scurvy = surfaces('Scurvy is caused by a lack of vitamin C. Sailors ate citrus fruit to prevent scurvy.');
+    expect(scurvy).toContain('vitamin C');
+    expect(scurvy).toContain('citrus fruit');
+    expect(surfaces('Cells use ATP, NADH, etc. Enzymes lower activation energy.')).toContain('activation energy');
   });
 
   it('marks the promoted candidate in analyze output', () => {
