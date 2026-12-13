@@ -113,7 +113,7 @@ describe('describeIssues wording', () => {
   // validator wants an integer, so a float reads "must be a number, not a
   // number" instead of naming a whole number. Expected to fail until fixed:
   // prefer the validator's expected "integer" wording over the schema type.
-  it.fails('names a whole number for a float sent to an integer field', () => {
+  it('names a whole number for a float sent to an integer field', () => {
     const text = issuesText('set_daily_goal', { goal: 12.5 });
     expect(text).toContain('whole number');
     expect(text).not.toContain('not a number');

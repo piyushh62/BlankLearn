@@ -1024,7 +1024,9 @@ function shapePhrase(node: Record<string, unknown> | undefined, issue: DynIssue)
     if (t === 'boolean') return 'true or false';
     return nounFor(t);
   };
-  const t = typeof node?.type === 'string' ? node.type : typeof issue.expected === 'string' ? issue.expected : undefined;
+  // The validator's "int" is stricter than a schema's "number": a float sent to a whole-number field names that.
+  const wantsInt = issue.expected === 'int' || issue.expected === 'integer';
+  const t = wantsInt ? 'integer' : typeof node?.type === 'string' ? node.type : typeof issue.expected === 'string' ? issue.expected : undefined;
   if (!t) return 'the right shape';
   // "a JSON object" for objects, but a plain noun elsewhere ("a string").
   return t === 'object' ? 'a JSON object' : fromType(t, node);
@@ -1041,6 +1043,7 @@ function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
 }
 
 const receivedPhrase = (value: unknown, issue: DynIssue): string => {
+  if (typeof value === 'number' && !Number.isInteger(value) && (issue.expected === 'int' || issue.expected === 'integer')) return `a fraction (${value})`;
   if (value !== undefined) {
     const t = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
     return t === 'boolean' ? 'a boolean' : nounFor(t);
