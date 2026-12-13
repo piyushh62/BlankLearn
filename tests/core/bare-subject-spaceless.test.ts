@@ -11,7 +11,7 @@ import { analyzeCandidates } from '../../src/core/analyze.js';
 
 const BARE_SUBJECT = 'Chloroplast converts sunlight into chemical energy in plants.';
 const SPACELESS_MESSAGE =
-  "Blanks need spaces between words, so Chinese, Japanese and Thai text can't be blanked automatically yet. Select words yourself to blank them.";
+  "Blanks need spaces between words, so Chinese, Japanese and Thai text can't be blanked automatically yet.";
 const CHINESE =
   '光合作用是植物通过叶绿体将阳光转化为化学能的过程，线粒体负责呼吸作用，细胞产生能量。';
 
@@ -72,6 +72,13 @@ describe('D6: determiner-less capitalised subject', () => {
     expect(surfaces('Spindle fibers function during mitosis.')).not.toContain('Spindle');
     expect(surfaces('Protein kinases phosphorylate substrates.')).not.toContain('Protein');
     expect(surfaces('Spindle fibers are dynamic.')).not.toContain('Spindle');
+  });
+
+  it('takes everyday science verbs, but not a noun head followed by its verb', () => {
+    expect(surfaces('Kidney filters blood plasma.')).toContain('Kidney');
+    expect(surfaces('Virus infects host cells.')).toContain('Virus');
+    // `filters` is the plural head here (`remove` is the verb), so `Coffee` is a modifier.
+    expect(surfaces('Coffee filters remove grounds.')).not.toContain('Coffee');
   });
 
   it('marks the promoted candidate in analyze output', () => {

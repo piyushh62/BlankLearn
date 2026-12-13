@@ -1,4 +1,4 @@
-import type { Candidate, CandidateKind, GenerationInput, ProtectedSpan, SourceRange } from './types.js';
+import type { Candidate, CandidateKind, ClozeWarning, GenerationInput, ProtectedSpan, SourceRange } from './types.js';
 import type { CandidateExtraction, ParsedDocument, ParsedTextNode } from './internal.js';
 import { resolveDifficulty } from './difficulty.js';
 import {
@@ -125,7 +125,7 @@ const SPACELESS_SCRIPT_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 const LETTER_RE = /\p{L}/u;
 const SPACELESS_WARNING_MESSAGE =
-  "Blanks need spaces between words, so Chinese, Japanese and Thai text can't be blanked automatically yet. Select words yourself to blank them.";
+  "Blanks need spaces between words, so Chinese, Japanese and Thai text can't be blanked automatically yet.";
 /** A capitalised single word (initial upper, rest lower): the shape of a
  * determiner-less sentence subject (`Chloroplast converts ...`). */
 const CAPITALISED_WORD_RE = /^\p{Lu}\p{Ll}+$/u;
@@ -185,6 +185,60 @@ function validateChemistry(token: string): boolean {
 // node; caching by node identity removes that repeated scan on 100 KiB input
 // without making token arrays globally reachable across requests.
 const TOKEN_CACHE = new WeakMap<ParsedTextNode, Tok[]>();
+
+/**
+ * Verbs a determiner-less subject may be followed by (D6): the shared common
+ * clause verbs plus everyday science predicates. Used only by the bare-subject
+ * rule, so the phrase proof and card definitions keep their closed set.
+ */
+const BARE_SUBJECT_VERBS = new Set([
+  'activate', 'catalyse', 'catalyze', 'control', 'cushion', 'decompose', 'destroy', 'detect', 'digest', 'encode',
+  'filter', 'infect', 'inhibit', 'link', 'protect', 'prevent', 'pump', 'regulate', 'remove', 'secrete', 'sense',
+  'signal', 'stimulate', 'support', 'synthesise', 'synthesize', 'transmit', 'trap'
+]);
+
+const PROSE_BLOCK_TYPES = new Set(['paragraph', 'list-item', 'blockquote', 'table-cell']);
+
+/** Prose blocks written mostly (by letters) in a script without spaces between words (D7). */
+function mostlySpacelessProseBlocks(parsed: ParsedDocument): ParsedDocument['blocks'] {
+  if (!parsed.textNodes.some((node) => SPACELESS_SCRIPT_RE.test(node.text))) return [];
+  const counts = new Map<string, { letters: number; spaceless: number }>();
+  for (const node of parsed.textNodes) {
+    const count = counts.get(node.blockId) ?? { letters: 0, spaceless: 0 };
+    for (const ch of node.text) {
+      if (!LETTER_RE.test(ch)) continue;
+      count.letters += 1;
+      if (SPACELESS_SCRIPT_RE.test(ch)) count.spaceless += 1;
+    }
+    counts.set(node.blockId, count);
+  }
+  return parsed.blocks.filter((block) => {
+    if (!PROSE_BLOCK_TYPES.has(block.type)) return false;
+    const count = counts.get(block.blockId);
+    return count !== undefined && count.letters >= 4 && count.spaceless * 2 > count.letters;
+  });
+}
+
+function spacelessWarning(block: ParsedDocument['blocks'][number]): ClozeWarning {
+  return { code: 'SPACELESS_SCRIPT', message: SPACELESS_WARNING_MESSAGE, range: { start: block.range.start, end: block.range.end } };
+}
+
+/**
+ * The SPACELESS_SCRIPT warning for a source that ended with no blank at all,
+ * when its prose is mostly in a spaceless script: a short clause-like run can
+ * pass extraction and still never become a blank, which would otherwise leave
+ * the learner with a bare NO_USABLE_BLANKS.
+ */
+export function spacelessScriptWarning(parsed: ParsedDocument): ClozeWarning | null {
+  const block = mostlySpacelessProseBlocks(parsed)[0];
+  return block === undefined ? null : spacelessWarning(block);
+}
+
+function isBareSubjectVerb(tok: Tok): boolean {
+  const word = tok.normalized;
+  const stem = /s$/u.test(word) && !/ss$/u.test(word) ? word.slice(0, -1) : word;
+  return COMMON_CLAUSE_VERBS.has(word) || COMMON_CLAUSE_VERBS.has(stem) || BARE_SUBJECT_VERBS.has(word) || BARE_SUBJECT_VERBS.has(stem);
+}
 
 export function tokenizeNode(node: ParsedTextNode): Tok[] {
   const cached = TOKEN_CACHE.get(node);
@@ -1386,11 +1440,11 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
       // `-s`-shaped, and promoting its modifier half would blank a fragment.
       // The closed common-verb set (with its `-s` stem) is the deterministic
       // line the phrase proof already uses for the same distinction.
-      const nextStem =
-        /s$/u.test(next.normalized) && !/ss$/u.test(next.normalized)
-          ? next.normalized.slice(0, -1)
-          : next.normalized;
-      if (!COMMON_CLAUSE_VERBS.has(next.normalized) && !COMMON_CLAUSE_VERBS.has(nextStem)) continue;
+      if (!isBareSubjectVerb(next)) continue;
+      // `Coffee filters remove grounds`: a second verb straight after means the
+      // first was a plural noun head, so the capitalised word is a modifier.
+      const after = toks[ti + 2];
+      if (after !== undefined && after.cls === 'word' && gapIsWhitespace(node, next, after) && isBareSubjectVerb(after)) continue;
       let sentenceEnd = node.range.end;
       for (let j = ti + 1; j < toks.length; j += 1) {
         if ((toks[j] as Tok).sentenceStart) {
@@ -1412,48 +1466,9 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
   const eligibleBlockIdsAfterBareSubjects = new Set(
     pending.filter((candidate) => candidate.eligible).map((candidate) => candidate.blockId),
   );
-  const spacelessCandidateBlock = parsed.blocks.find(
-    (block) =>
-      (block.type === 'paragraph' ||
-        block.type === 'list-item' ||
-        block.type === 'blockquote' ||
-        block.type === 'table-cell') &&
-      !eligibleBlockIdsAfterBareSubjects.has(block.blockId),
-  );
-  if (spacelessCandidateBlock !== undefined) {
-    const nodesByBlock = new Map<string, ParsedTextNode[]>();
-    for (const node of parsed.textNodes) {
-      const list = nodesByBlock.get(node.blockId) ?? [];
-      list.push(node);
-      nodesByBlock.set(node.blockId, list);
-    }
-    for (const block of parsed.blocks) {
-      if (
-        block.type !== 'paragraph' &&
-        block.type !== 'list-item' &&
-        block.type !== 'blockquote' &&
-        block.type !== 'table-cell'
-      ) {
-        continue;
-      }
-      if (eligibleBlockIdsAfterBareSubjects.has(block.blockId)) continue;
-      let letters = 0;
-      let spacelessLetters = 0;
-      for (const node of nodesByBlock.get(block.blockId) ?? []) {
-        for (const ch of node.text) {
-          if (!LETTER_RE.test(ch)) continue;
-          letters += 1;
-          if (SPACELESS_SCRIPT_RE.test(ch)) spacelessLetters += 1;
-        }
-      }
-      if (letters >= 4 && spacelessLetters * 2 > letters) {
-        warnings.push({
-          code: 'SPACELESS_SCRIPT',
-          message: SPACELESS_WARNING_MESSAGE,
-          range: { start: block.range.start, end: block.range.end },
-        });
-      }
-    }
+  for (const block of mostlySpacelessProseBlocks(parsed)) {
+    if (eligibleBlockIdsAfterBareSubjects.has(block.blockId)) continue;
+    warnings.push(spacelessWarning(block));
   }
 
   if (candidateLimitReached) {
