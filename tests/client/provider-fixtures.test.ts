@@ -184,7 +184,7 @@ describe('recorded provider streams', () => {
       const response = new Response(JSON.stringify(f.body), { status: f.status });
       const direct = await (async () => {
         try {
-          for await (const _event of streamEvents(request('openai'), undefined, (async () => response) as unknown as typeof fetch)) {
+          for await (const _event of streamEvents(request('openai'), undefined, (async () => response) as unknown as typeof fetch, async () => {})) {
             // No events expected: a non-2xx response throws before streaming.
           }
         } catch (e) {

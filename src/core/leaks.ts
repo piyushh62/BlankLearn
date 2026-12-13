@@ -1,5 +1,5 @@
 import type { ProtectedSpan, SourceRange } from './types.js';
-import { buildRangeIndex } from './ranges.js';
+import { buildRangeIndex, type RangeIndex } from './ranges.js';
 import { inflectionalVariants } from './morphology.js';
 
 /**
@@ -27,6 +27,13 @@ export type AnswerLeakEntry = {
 type AnswerVisibility = {
   /** Keys with at least one occurrence outside every supplied blank range. */
   leakedKeys(entries: readonly AnswerLeakEntry[]): Set<string>;
+  /**
+   * Whether one key leaks when `extra` joins the cover ranges in `cover`:
+   * the same answer as `leakedKeys` for that key alone, but only that key's
+   * surfaces are checked and the caller keeps the cover index between
+   * calls, so a refill loop does not rebuild both for every candidate.
+   */
+  keyLeaked(key: string, surfaces: readonly string[], cover: RangeIndex, extra: SourceRange): boolean;
 };
 
 const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
@@ -236,6 +243,24 @@ export function createAnswerVisibility(
         }
       }
       return leaked;
+    },
+    keyLeaked(_key: string, surfaces: readonly string[], cover: RangeIndex, extra: SourceRange): boolean {
+      // Union coverage with one extra range: an occurrence is covered when
+      // the kept cover holds it alone, or when the parts left and right of
+      // `extra` are covered and `extra` itself bridges the middle segment.
+      const covered = (start: number, end: number): boolean =>
+        cover.covers(start, end) || (cover.covers(start, extra.start) && cover.covers(extra.end, end));
+      for (const surface of surfaces) {
+        for (const occurrence of occurrencesFor(surface)) {
+          if (
+            !covered(occurrence.start, occurrence.end) &&
+            !(ignored?.covers(occurrence.start, occurrence.end) ?? false)
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
     },
   };
 }

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { StudyCard } from '../../core/facts';
+import { formatTenths } from '../modes';
 import Md from './Md';
+
+export { formatTenths };
 
 /** Pairs per game. */
 export const MATCH_PAIRS = 6;
@@ -17,8 +20,6 @@ type Props = {
   /** Injected for tests; defaults to Math.random. */
   random?: () => number;
 };
-
-export const formatTenths = (tenths: number) => `${(tenths / 10).toFixed(1)}s`;
 
 function shuffle<T>(items: readonly T[], random: () => number): T[] {
   const out = [...items];

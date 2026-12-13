@@ -483,19 +483,33 @@ function openDatabase(): Promise<IDBDatabase> {
 
 type TableRow = Record<string, unknown> & { id: string };
 
-let rowsCacheText: string | null = null;
-let rowsCacheRows: TableRow[] | null = null;
+/**
+ * Recently parsed list texts by their exact string. One write touches up
+ * to three texts (the merge base, the outgoing value and the stored row),
+ * so a one-entry cache evicted each before the next use and typing in a
+ * large library re-parsed the whole list two to three times per keystroke.
+ * Four entries hold one write's texts; more would only pin old copies of a
+ * large library in memory.
+ * Callers treat the rows as read-only.
+ */
+const rowsCache = new Map<string, TableRow[] | null>();
+const ROWS_CACHE_LIMIT = 4;
 
 /**
  * The rows in a stored list text, or null when it is not an id-keyed list.
- * One-entry cache: a write's merge base is usually the previous write's
- * text, so typing reuses one parse instead of re-parsing the whole list
- * for the journal, the merge and the patch on every keystroke. Callers
- * treat the rows as read-only.
+ * Cached by exact text (see `rowsCache`): a write's merge base is usually
+ * the previous write's text, so typing reuses parses instead of
+ * re-parsing the whole list for the journal, the merge and the patch on
+ * every keystroke. Callers treat the rows as read-only.
  */
 function rowsWithIds(value: string | null): TableRow[] | null {
   if (value === null) return null;
-  if (value === rowsCacheText) return rowsCacheRows;
+  const cached = rowsCache.get(value);
+  if (cached !== undefined) {
+    rowsCache.delete(value);
+    rowsCache.set(value, cached);
+    return cached;
+  }
   let rows: TableRow[] | null = null;
   try {
     const parsed: unknown = JSON.parse(value);
@@ -505,8 +519,9 @@ function rowsWithIds(value: string | null): TableRow[] | null {
   } catch {
     rows = null;
   }
-  rowsCacheText = value;
-  rowsCacheRows = rows;
+  // A Map keeps insertion order, and a hit re-inserts, so the first key is the oldest.
+  if (rowsCache.size >= ROWS_CACHE_LIMIT) rowsCache.delete(rowsCache.keys().next().value!);
+  rowsCache.set(value, rows);
   return rows;
 }
 

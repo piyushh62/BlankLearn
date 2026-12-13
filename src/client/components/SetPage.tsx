@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type Dispatch, type ReactNode, type RefObject
 import type { BlankMetadata, GenerateResponse, GenerationInput, GradeResponse, ManualOverrides } from '../../core/types';
 import { hasOverrides, removeBlank } from '../blankEdits';
 import { capTextGrowth } from '../capText';
-import { examSettingsForSet, validExamCapacity, validExamDate, type ExamSettings } from '../exam';
+import type { ExamSettings } from '../exam';
 import type { Folder } from '../folders';
 import { MAX_SOURCE_CHARS, MOD_KEY, NEXT_BLANK_LEVEL, PASTE_CUT_NOTICE, wordCount } from '../appShared';
 import type { RecentQuiz } from '../recent';
@@ -11,7 +11,7 @@ import type { AskContext } from '../ai/ask';
 import BlankLevel from './BlankLevel';
 import ChunkBoundary from './ChunkBoundary';
 import FolderPicker from './FolderPicker';
-import { formatTenths } from './Match';
+import { formatTenths } from '../modes';
 import ProgressRing from './ProgressRing';
 import ScorePanel from './ScorePanel';
 import { MODE_COLOR, ModeGrid, SetCardList, StudyMode, type Mode, type StudySetState } from './StudySet';
@@ -66,32 +66,9 @@ function NotesEditor({ source, words, feedbackEdited, isGenerating, onRegenerate
   );
 }
 
-export function useSetExam(recent: readonly RecentQuiz[], openSetId: string | null, folders: readonly Folder[], updateRecent: (change: (list: RecentQuiz[]) => RecentQuiz[]) => void) {
-  // Only a set sits below the top level, so only a set gets a trail (library › set › mode).
-  const openSaved = recent.find((item) => item.id === openSetId);
-  const openExam = openSaved ? examSettingsForSet(openSaved, folders) : undefined;
-  const changeOpenExam = (change: { examDate?: string | null; examCapacity?: number | null }) => {
-    if (!openSaved) return;
-    updateRecent((list) =>
-      list.map((row) => {
-        if (row.id !== openSaved.id) return row;
-        const next = { ...row };
-        if (change.examDate === null) delete next.examDate;
-        else {
-          const examDate = validExamDate(change.examDate);
-          if (examDate) next.examDate = examDate;
-        }
-        if (change.examCapacity === null) delete next.examCapacity;
-        else {
-          const examCapacity = validExamCapacity(change.examCapacity);
-          if (examCapacity) next.examCapacity = examCapacity;
-        }
-        return next;
-      })
-    );
-  };
-  return { openSaved, openExam, changeOpenExam };
-}
+// The exam-plan hook lives in its own module so App need not import this
+// screen statically; re-exported here for existing importers.
+export { useSetExam } from '../useSetExam';
 
 interface SetPageProps {
   mode: Mode;

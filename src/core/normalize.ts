@@ -468,11 +468,34 @@ function normalizeOperatorFormatting(text: string): string {
 
 // --- Public normalization -------------------------------------------------------
 
+/**
+ * Bounded memo for `normalizeAnswer`: study builders and graders normalize
+ * the same card texts many times per call (distractor pools, other-answer
+ * variants), and the result depends only on the input and the resolved
+ * profile. Pure memoization: outputs are unchanged. Both the entry count and
+ * the text length are capped, so long pasted answers can't fill a long-lived
+ * worker's memory.
+ */
+const normalizeAnswerCache = new Map<string, string>();
+const NORMALIZE_ANSWER_CACHE_LIMIT = 8192;
+const NORMALIZE_ANSWER_CACHE_MAX_LENGTH = 256;
+
 export function normalizeAnswer(
   value: string,
   profile?: NormalizationProfile,
 ): string {
   const opts = resolveNormalizationProfile(profile);
+  if (typeof value !== 'string' || value.length > NORMALIZE_ANSWER_CACHE_MAX_LENGTH) return normalizeAnswerUncached(value, opts);
+  const cacheKey = `${opts.caseFold ? 1 : 0}${opts.stripDiacritics ? 1 : 0}${opts.stripTrailingPunctuation ? 1 : 0}${opts.numericEquivalence ? 1 : 0}${opts.unitSpacingEquivalence ? 1 : 0}${opts.chemistryEquivalence ? 1 : 0}:${opts.typoTolerance}\u0000${value}`;
+  const cached = normalizeAnswerCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const result = normalizeAnswerUncached(value, opts);
+  if (normalizeAnswerCache.size >= NORMALIZE_ANSWER_CACHE_LIMIT) normalizeAnswerCache.clear();
+  normalizeAnswerCache.set(cacheKey, result);
+  return result;
+}
+
+function normalizeAnswerUncached(value: string, opts: ResolvedNormalizationProfile): string {
   const raw: unknown = value;
   let s = typeof raw === 'string' ? raw : raw == null ? '' : String(raw);
 

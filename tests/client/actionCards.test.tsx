@@ -234,6 +234,15 @@ describe('assistant action cards (AI-6)', () => {
     const tools = fakeTools();
     const slowDown = () => new Response('{"error":{"message":"Slow down"}}', { status: 429 });
     // The 429 reply is retried twice before it fails, so queue one per attempt.
+    // Shorten the retry backoff (500ms + 1000ms of real waiting) to zero.
+    // The range keeps waitFor's 5000ms timeout (and sub-500ms polling
+    // timers) real. The beforeEach unstubs globals, so this lasts one test.
+    const realSetTimeout = globalThis.setTimeout;
+    vi.stubGlobal(
+      'setTimeout',
+      ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+        realSetTimeout(fn, ms !== undefined && ms >= 500 && ms < 5000 ? 0 : ms, ...args)) as typeof setTimeout
+    );
     installAi([() => call('c1', 'create_note', { title: 'Cells', markdown: '# Cells' }), slowDown, slowDown, slowDown]);
     render(<Assistant {...props(tools, false)} />);
     await ask('Save a note on cells');

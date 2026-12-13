@@ -114,7 +114,7 @@ describe('the local mock AI server', () => {
     ] as const) {
       const err = await (async () => {
         try {
-          for await (const _chunk of streamChat(request(model))) {
+          for await (const _chunk of streamChat(request(model), undefined, undefined, async () => {})) {
             // no text expected
           }
         } catch (e) {

@@ -303,13 +303,28 @@ export function progressFrom(value: unknown): SetProgress {
   return progress;
 }
 
+/**
+ * Parsed progress by storage key, keyed further by the exact stored text.
+ * The rail and dashboard re-read every set's progress on each render, so
+ * re-parsing (and re-validating) unchanged text on every keystroke cost
+ * roughly one full parse per set per keystroke. Callers treat progress as
+ * read-only and save through `saveProgress`, which drops the entry; a
+ * changed stored text (another tab's save) misses and re-parses.
+ */
+const progressCache = new Map<string, { raw: string; progress: SetProgress }>();
+
 /** Load progress for one set, dropping anything malformed. */
 export function loadProgress(setId: string): SetProgress {
   try {
     // Progress the browser refused to store stays in use for this visit until a retry saves it.
     const raw = unsavedValue(PREFIX + setId) ?? clientStorage.getItem(PREFIX + setId);
     if (!raw) return { ...EMPTY };
-    return progressFrom(JSON.parse(raw));
+    const cached = progressCache.get(PREFIX + setId);
+    if (cached && cached.raw === raw) return cached.progress;
+    const progress = progressFrom(JSON.parse(raw));
+    if (progressCache.size >= 512) progressCache.clear();
+    progressCache.set(PREFIX + setId, { raw, progress });
+    return progress;
   } catch {
     return { ...EMPTY };
   }
@@ -317,11 +332,13 @@ export function loadProgress(setId: string): SetProgress {
 
 /** Store one set's progress; false when the browser refused (the progress stays for this visit). */
 export function saveProgress(setId: string, progress: SetProgress): boolean {
+  progressCache.delete(PREFIX + setId);
   const text = JSON.stringify(progress);
   return persist(PREFIX + setId, () => text);
 }
 
 export function clearProgress(setId: string): void {
+  progressCache.delete(PREFIX + setId);
   forgetWrite(PREFIX + setId);
   try {
     clientStorage.removeItem(PREFIX + setId);

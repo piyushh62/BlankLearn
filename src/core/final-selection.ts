@@ -209,8 +209,13 @@ export function buildFinalSelection(args: {
     finalByBlock.set(blockId, list);
   };
 
+  // Cover index for single-key leak checks, rebuilt only when the final
+  // set changes; refill tries many candidates against the same final set.
+  let coverIndex: RangeIndex | null = null;
+
   const addToFinal = (prepared: PreparedCandidate, forced = false): void => {
     prepared.forced = forced;
+    coverIndex = null;
     final.push(prepared);
     finalIndex.add(prepared.range.start, prepared.range.end);
     insertBlockRange(prepared.blockId, prepared.range);
@@ -221,6 +226,7 @@ export function buildFinalSelection(args: {
   };
 
   const resetFinal = (entries: readonly PreparedCandidate[]): void => {
+    coverIndex = null;
     final = [];
     finalIndex = new IntervalSet();
     finalByBlock = new Map<string, SourceRange[]>();
@@ -431,18 +437,15 @@ export function buildFinalSelection(args: {
     const capKey = blockCaps.keyFor(prepared.blockId, prepared.range.end);
     if ((capCounts.get(capKey) ?? 0) >= blockCaps.capFor(prepared.blockId)) return false;
     if (violatesGap(prepared, gap)) return false;
-    if (
-      visibility
-        .leakedKeys([
-          ...visibilityEntries(final),
-          {
-            key: prepared.normalizedKey,
-            surface: source.slice(prepared.range.start, prepared.range.end),
-            range: prepared.range,
-          },
-        ])
-        .has(prepared.normalizedKey)
-    ) {
+    // Only the candidate's own key can newly leak, so check its surfaces
+    // (its final same-key entries plus itself) against the kept cover
+    // index instead of rebuilding every group for each refill attempt.
+    coverIndex ??= buildRangeIndex(final.map((entry) => entry.range));
+    const surfaces = final
+      .filter((entry) => entry.normalizedKey === prepared.normalizedKey)
+      .map((entry) => source.slice(entry.range.start, entry.range.end));
+    surfaces.push(source.slice(prepared.range.start, prepared.range.end));
+    if (visibility.keyLeaked(prepared.normalizedKey, surfaces, coverIndex, prepared.range)) {
       return false;
     }
     addToFinal(prepared, false);
