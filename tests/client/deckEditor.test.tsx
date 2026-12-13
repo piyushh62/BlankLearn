@@ -51,6 +51,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+/** Fire the editor's 500ms autosave debounce at once in tests that wait on saved state; every other timer keeps its real delay. */
+function fireAutosaveAtOnce() {
+  const realSetTimeout = globalThis.setTimeout;
+  vi.stubGlobal(
+    'setTimeout',
+    ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+      realSetTimeout(fn, ms === 500 ? 0 : ms, ...args)) as typeof setTimeout
+  );
+}
+
 function renderPage(deckId: string, startEditing = false) {
   const props = { onBack: vi.fn(), onDeleted: vi.fn(), showToast: vi.fn<(t: ToastValue) => void>() };
   render(<DeckPage deckId={deckId} {...props} startEditing={startEditing} />);
@@ -70,6 +80,7 @@ const titles = (id: string) => deckStore.get(id)?.slides.map((s) => s.title);
 
 describe('deck slide editor', () => {
   it('edits text on the slide, autosaves, and Done returns to the reader', async () => {
+    fireAutosaveAtOnce();
     const deck = createDeck({ spec: specOf(CELLS) })!;
     renderPage(deck.id);
     await openEditor();
@@ -134,6 +145,7 @@ describe('deck slide editor', () => {
   });
 
   it('adds, moves and deletes slides, with Undo after a delete', async () => {
+    fireAutosaveAtOnce();
     const deck = createDeck({ spec: specOf(CELLS) })!;
     const props = renderPage(deck.id);
     await openEditor();
@@ -252,6 +264,7 @@ describe('deck slide editor', () => {
   });
 
   it('names a new deck after its first slide until the learner names it', async () => {
+    fireAutosaveAtOnce();
     const deck = createBlankDeck()!;
     renderPage(deck.id, true);
     await screen.findByRole('region', { name: 'Slide editor' });
