@@ -340,3 +340,26 @@ describe('attached materials', () => {
     expect(document.querySelector('.as-history-open')).toBeNull();
   });
 });
+
+// D5: the body ends with no finish reason and no [DONE], but text arrived.
+describe('unterminated replies (D5)', () => {
+  it('shows the reply with a may-be-cut-off note instead of an error', async () => {
+    const cut = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode(delta({ content: 'Energy is the currency.' })));
+            c.close();
+          }
+        }),
+        { status: 200 }
+      );
+    installAi([cut]);
+    open();
+    await ask('What is ATP?');
+    expect(await screen.findByText('Energy is the currency.')).toBeTruthy();
+    expect(await screen.findByText(/server ended this reply without saying it was finished/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(saved().messages[1]!.content).toContain('The server ended this reply without saying it was finished, so it may be cut off.');
+  });
+});

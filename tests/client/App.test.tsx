@@ -524,6 +524,46 @@ describe('BlankLearn App flow', () => {
     expect(loadSession()?.exercise).not.toBeNull();
   });
 
+  it('reopens the addressed set with its typed answers after an engine update', async () => {
+    installFetch();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start sample' }));
+    await openBlanks();
+    fireEvent.change(await screen.findByLabelText('Blank 1'), { target: { value: 'mitochondria' } });
+    cleanup();
+    const saved = loadSession()!;
+    saveSession({ ...saved, exercise: { ...saved.exercise!, algorithmVersion: 'blanklearn-cloze-v0' } });
+
+    // Same address, as on a reload.
+    expect(window.location.hash).toMatch(/^#\/set\/.+\/blanks$/);
+    render(<App />);
+    expect(((await screen.findByLabelText('Blank 1')) as HTMLInputElement).value).toBe('mitochondria');
+  });
+
+  it('keeps the open set\'s answers when the app next starts at another set\'s address', async () => {
+    installFetch();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start sample' }));
+    await openBlanks();
+    const first = window.location.hash;
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    fireEvent.change(screen.getByLabelText('Your notes'), { target: { value: '# Other notes\n\nVolcanoes erupt when pressure builds underground.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
+    await openBlanks();
+    fireEvent.change(await screen.findByLabelText('Blank 1'), { target: { value: 'typed here' } });
+    const second = window.location.hash;
+    expect(second).not.toBe(first);
+    cleanup();
+
+    window.location.hash = first;
+    render(<App />);
+    expect(((await screen.findByLabelText('Blank 1')) as HTMLInputElement).value).toBe('');
+    cleanup();
+    window.location.hash = second;
+    render(<App />);
+    expect(((await screen.findByLabelText('Blank 1')) as HTMLInputElement).value).toBe('typed here');
+  });
+
   it('restores the New set draft after reload while a set is open (#194)', async () => {
     installFetch();
     render(<App />);
@@ -1270,5 +1310,27 @@ describe('sidebar', () => {
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close sidebar' }));
     expect(localStorage.getItem('blanklearn:rail')).toBeNull();
+  });
+});
+
+describe('library replaced in another tab (D2)', () => {
+  it('shows the reload notice when another tab deletes or restores the library', async () => {
+    installFetch();
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: /^(Home|What are you studying\?)$/ })).toBeTruthy();
+    expect(screen.queryByText(/Your library was replaced in another tab/)).toBeNull();
+
+    // Another tab deletes everything. In a real browser this tab learns of
+    // it through the storage-cleared broadcast (a null-key storage event);
+    // dispatching that event is how the browser would deliver it here.
+    vi.resetModules();
+    const otherTab = await import('../../src/client/clientStorage');
+    otherTab.clearAllClientStorageEntries();
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+    });
+
+    expect(await screen.findByText('Your library was replaced in another tab (deleted or restored). Reload to continue.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /reload/i })).toBeTruthy();
   });
 });

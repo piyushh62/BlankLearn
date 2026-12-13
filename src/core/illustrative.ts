@@ -372,7 +372,7 @@ function buildVisibleBlock(block: ParsedBlock, nodes: ParsedTextNode[]): Visible
   return text.trim().length === 0 ? null : { block, text, positions };
 }
 
-function isSentenceEndDot(text: string, index: number): boolean {
+export function isSentenceEndDot(text: string, index: number): boolean {
   const before = text.slice(Math.max(0, index - 16), index);
   const match = /([\p{L}.]+)$/u.exec(before);
   if (!match) return true;

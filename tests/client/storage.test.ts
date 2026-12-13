@@ -7,6 +7,7 @@ import {
   STORAGE_KEY,
   type PersistedSession
 } from '../../src/client/storage';
+import { carryAnswers } from '../../src/client/blankEdits';
 import { GENERATION_INPUT, makeGenerateResponse, makeGradeResponse } from './fixtures';
 
 function validSession(): Omit<PersistedSession, 'version'> {
@@ -155,6 +156,23 @@ describe('session persistence', () => {
     expect(parsed?.grade).toBeNull();
   });
 
+  it('keeps the open set\'s typed answers when its exercise came from an older engine', () => {
+    const session = { ...validSession(), setId: 'openset1' };
+    const exercise = { ...session.exercise!, algorithmVersion: 'blanklearn-cloze-v0' };
+    const parsed = parsePersistedSession(serializeSession({ ...session, exercise }));
+    expect(parsed?.answersBySet.openset1?.answers).toEqual(session.answers);
+    // Restoring follows ranges, so a blank the new engine adds in front cannot shift an answer.
+    const [first] = exercise.blanks;
+    const after = [{ ...first!, blankId: 'BL000001', range: { start: 0, end: 1 } }, { ...first!, blankId: 'BL000002' }];
+    const saved = parsed!.answersBySet.openset1!;
+    expect(carryAnswers(saved.blanks, saved.answers, after)).toEqual({ BL000001: '', BL000002: 'mitochondria' });
+    // Answers the learner cleared stay cleared.
+    const cleared = parsePersistedSession(
+      serializeSession({ ...session, exercise, answers: { BL000001: '' }, answersBySet: { openset1: saved } })
+    );
+    expect(cleared?.answersBySet.openset1).toBeUndefined();
+  });
+
   it('drops an exercise whose blanks lack the fields the page renders, keeping the source', () => {
     const session = validSession();
     const exercise = { ...session.exercise!, blanks: [{ blankId: 'BL000001' }] } as unknown as NonNullable<typeof session.exercise>;
@@ -231,10 +249,234 @@ describe('session persistence', () => {
     expect(loaded?.answersBySet.otherset1?.answers).toEqual({ B1: 'other' });
   });
 
+  it('merges same-set answers per blank when two tabs study one set (D1)', () => {
+    const blank = {
+      sourceMarkdown: 'notes',
+      difficulty: 45,
+      setId: 'setA111111',
+      generationInput: null,
+      exercise: null,
+      grade: null,
+      retryBlankIds: [] as string[]
+    };
+    const entry = (answers: Record<string, string>, tag: string) => ({
+      answers,
+      blanks: [{ blankId: tag, range: { start: 0, end: 1 } }] as never[]
+    });
+    const base = {
+      ...blank,
+      draftMarkdown: 'base draft',
+      answers: { B1: 'base', B2: 'base', B3: 'base', B4: 'base' },
+      answersBySet: {
+        setA111111: entry({ B1: 'x', B2: 'y', B3: 'z' }, 'base'),
+        setB222222: entry({ B1: 'only-base' }, 'base'),
+        setC333333: entry({ B1: 'g' }, 'base')
+      }
+    };
+    const storage = new MemoryStorage();
+    storage.setItem(STORAGE_KEY, serializeSession(base));
+    expect(loadSession(storage)?.answers.B1).toBe('base');
+    // The other tab saves over ours: changed B1/B4, deleted B3; in setA
+    // changed B2 and deleted B3; setC changed; blanks regenerated.
+    storage.setItem(
+      STORAGE_KEY,
+      serializeSession({
+        ...base,
+        answers: { B1: 'theirs', B2: 'base', B4: 'theirs4' },
+        answersBySet: {
+          setA111111: entry({ B1: 'x', B2: 'theirs2' }, 'stored'),
+          setB222222: entry({ B1: 'only-base' }, 'base'),
+          setC333333: entry({ B1: 'g2' }, 'stored')
+        }
+      })
+    );
+    // Our save: changed B1/B2, left B3, deleted B4; setA changed B1 only;
+    // the setB and setC entries are deleted outright.
+    saveSession(
+      {
+        ...base,
+        answers: { B1: 'mine', B2: 'mine2', B3: 'base' },
+        answersBySet: { setA111111: entry({ B1: 'mine1', B2: 'y', B3: 'z' }, 'base') }
+      },
+      storage
+    );
+    const loaded = loadSession(storage);
+    expect(loaded?.answers).toEqual({ B1: 'mine', B2: 'mine2', B4: 'theirs4' });
+    // setB ends empty and we deleted it, so it is removed; setC's stored edit
+    // keeps it (with the stored blanks); setA's blanks are the stored ones
+    // because we left them unchanged from the base.
+    expect(loaded?.answersBySet.setA111111?.answers).toEqual({ B1: 'mine1', B2: 'theirs2' });
+    expect(loaded?.answersBySet.setA111111?.blanks).toEqual([{ blankId: 'stored', range: { start: 0, end: 1 } }]);
+    expect(loaded?.answersBySet.setB222222).toBeUndefined();
+    expect(loaded?.answersBySet.setC333333?.answers).toEqual({ B1: 'g2' });
+    expect(loaded?.answersBySet.setC333333?.blanks).toEqual([{ blankId: 'stored', range: { start: 0, end: 1 } }]);
+  });
+
   it('saves and loads through a Storage-like object under the versioned key', () => {
     const storage = new MemoryStorage();
     saveSession(validSession(), storage);
     expect(storage.getItem(STORAGE_KEY)).toContain('exercise-test-1');
     expect(loadSession(storage)?.answers.BL000001).toBe('mitochondria');
+  });
+});
+
+describe('same-set concurrent edits merge per blank (D1)', () => {
+  // Two tabs, each with its own storage view over one shared backing map,
+  // like two windows over one localStorage. Each view tracks its own last
+  // save, so saveSession can tell "the other tab saved since" apart.
+  function sharedTabs() {
+    const backing = new Map<string, string>();
+    const view = () => ({
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => void backing.set(key, value),
+      removeItem: (key: string) => void backing.delete(key)
+    });
+    return { tabA: view(), tabB: view() };
+  }
+
+  const baseSession = () => ({
+    ...validSession(),
+    answers: { BL000001: 'one', BL000002: 'two' },
+    answersBySet: {
+      set000001: { answers: { B1000001: 's-one', B1000002: 's-two' }, blanks: [] }
+    },
+    draftMarkdown: 'shared draft'
+  });
+
+  it('keeps both tabs’ edits to different blanks of the open session', () => {
+    const { tabA, tabB } = sharedTabs();
+    saveSession(baseSession(), tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    // Tab A types the first blank; tab B types the second, from the same base.
+    saveSession({ ...baseSession(), answers: { BL000001: 'A-one', BL000002: 'two' } }, tabA);
+    saveSession({ ...baseSession(), answers: { BL000001: 'one', BL000002: 'B-two' } }, tabB);
+    expect(loadSession(tabA)?.answers).toEqual({ BL000001: 'A-one', BL000002: 'B-two' });
+  });
+
+  it('keeps both tabs’ edits to different blanks of the same saved set', () => {
+    const { tabA, tabB } = sharedTabs();
+    saveSession(baseSession(), tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    saveSession(
+      { ...baseSession(), answersBySet: { set000001: { answers: { B1000001: 'A-s1', B1000002: 's-two' }, blanks: [] } } },
+      tabA
+    );
+    saveSession(
+      { ...baseSession(), answersBySet: { set000001: { answers: { B1000001: 's-one', B1000002: 'B-s2' }, blanks: [] } } },
+      tabB
+    );
+    expect(loadSession(tabA)?.answersBySet.set000001?.answers).toEqual({ B1000001: 'A-s1', B1000002: 'B-s2' });
+  });
+
+  it('lets the later save win a blank both tabs changed, keeping the other blank too', () => {
+    const { tabA, tabB } = sharedTabs();
+    saveSession(baseSession(), tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    saveSession({ ...baseSession(), answers: { BL000001: 'A-val', BL000002: 'A-two' } }, tabA);
+    saveSession({ ...baseSession(), answers: { BL000001: 'B-val', BL000002: 'two' } }, tabB);
+    // BL000001 was changed by both tabs: tab B's newer write wins.
+    // BL000002 was changed only by tab A: it survives tab B's save.
+    expect(loadSession(tabA)?.answers).toEqual({ BL000001: 'B-val', BL000002: 'A-two' });
+  });
+
+  it('lands a blank deletion when the other tab left that blank unchanged', () => {
+    const { tabA, tabB } = sharedTabs();
+    saveSession(baseSession(), tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    // Tab A changes only the second blank; tab B deletes the first.
+    saveSession({ ...baseSession(), answers: { BL000001: 'one', BL000002: 'A-two' } }, tabA);
+    saveSession({ ...baseSession(), answers: { BL000002: 'two' } }, tabB);
+    expect(loadSession(tabA)?.answers).toEqual({ BL000002: 'A-two' });
+  });
+
+  it('keeps the stored blank when this tab deletes a blank the other tab just changed', () => {
+    const { tabA, tabB } = sharedTabs();
+    saveSession(baseSession(), tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    saveSession({ ...baseSession(), answers: { BL000001: 'A-one', BL000002: 'two' } }, tabA);
+    // Tab B deletes BL000001 from its older base: tab A's typed answer stands.
+    saveSession({ ...baseSession(), answers: { BL000002: 'two' } }, tabB);
+    expect(loadSession(tabA)?.answers).toEqual({ BL000001: 'A-one', BL000002: 'two' });
+  });
+
+  it('removes a set entry this tab deleted when the other tab left its blanks unchanged', () => {
+    const { tabA, tabB } = sharedTabs();
+    const base = {
+      ...baseSession(),
+      answersBySet: {
+        set000001: { answers: { B1000001: 's-one' }, blanks: [] },
+        set000002: { answers: { B2000001: 't-one', B2000002: 't-two' }, blanks: [] }
+      }
+    };
+    saveSession(base, tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    // Tab A edits one blank of set000002; tab B deletes set000001 outright
+    // and edits a different blank of set000002 in the same save.
+    saveSession(
+      {
+        ...base,
+        answersBySet: {
+          ...base.answersBySet,
+          set000002: { answers: { B2000001: 'A-t1', B2000002: 't-two' }, blanks: [] }
+        }
+      },
+      tabA
+    );
+    saveSession(
+      { ...base, answersBySet: { set000002: { answers: { B2000001: 't-one', B2000002: 'B-t2' }, blanks: [] } } },
+      tabB
+    );
+    const loaded = loadSession(tabA);
+    expect(loaded?.answersBySet.set000001).toBeUndefined();
+    expect(loaded?.answersBySet.set000002?.answers).toEqual({ B2000001: 'A-t1', B2000002: 'B-t2' });
+  });
+
+  it('keeps a set entry this tab deleted when the other tab changed its answers', () => {
+    const { tabA, tabB } = sharedTabs();
+    saveSession(baseSession(), tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    saveSession(
+      { ...baseSession(), answersBySet: { set000001: { answers: { B1000001: 'A-s1', B1000002: 's-two' }, blanks: [] } } },
+      tabA
+    );
+    // Tab B deletes the whole set entry from its older base.
+    saveSession({ ...baseSession(), answersBySet: {} }, tabB);
+    // Per blank (D1): tab A's changed answer survives; the blank tab A left
+    // alone takes tab B's deletion.
+    expect(loadSession(tabA)?.answersBySet.set000001?.answers).toEqual({ B1000001: 'A-s1' });
+  });
+
+  it('takes blanks metadata from the side that changed it', () => {
+    const { tabA, tabB } = sharedTabs();
+    const blankTemplate = makeGenerateResponse().blanks[0]!;
+    const baseBlanks = [{ ...blankTemplate, blankId: 'B1000001', range: { start: 0, end: 2 } }];
+    const movedBlanks = [{ ...blankTemplate, blankId: 'B1000001', range: { start: 5, end: 9 } }];
+    const base = {
+      ...baseSession(),
+      answersBySet: { set000001: { answers: { B1000001: 's-one', B1000002: 's-two' }, blanks: baseBlanks } }
+    };
+    saveSession(base, tabA);
+    loadSession(tabA);
+    loadSession(tabB);
+    // Tab A only moves the blank's range; tab B only types the second blank.
+    saveSession(
+      { ...base, answersBySet: { set000001: { answers: base.answersBySet.set000001.answers, blanks: movedBlanks } } },
+      tabA
+    );
+    saveSession(
+      { ...base, answersBySet: { set000001: { answers: { B1000001: 's-one', B1000002: 'B-s2' }, blanks: baseBlanks } } },
+      tabB
+    );
+    const loaded = loadSession(tabA);
+    // Parsing keeps only each blank's id and range, as the round-trip test above pins.
+    expect(loaded?.answersBySet.set000001?.blanks).toEqual([{ blankId: 'B1000001', range: { start: 5, end: 9 } }]);
+    expect(loaded?.answersBySet.set000001?.answers).toEqual({ B1000001: 's-one', B1000002: 'B-s2' });
   });
 });

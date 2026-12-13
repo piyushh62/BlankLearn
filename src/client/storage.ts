@@ -5,7 +5,7 @@ import type {
   GenerationInput,
   GradeResponse
 } from '../core/types';
-import { clientStorage } from './clientStorage';
+import { clientStorage, mergeAnswersByBlank } from './clientStorage';
 import { forgetWrite, persist } from './saveHealth';
 
 export const STORAGE_KEY = 'blanklearn:v1';
@@ -103,7 +103,7 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
   // An exercise without its exact generation input cannot be graded — drop it,
   // but keep the pasted feedback so nothing the learner typed is lost.
   const storedExercise = generationInput && isValidExercise(parsed.exercise) ? parsed.exercise : null;
-  const exercise = storedExercise?.algorithmVersion === ALGORITHM_VERSION ? storedExercise : null;
+  const exercise = storedExercise;
   const grade = exercise && isValidGrade(parsed.grade) ? parsed.grade : null;
 
   const answers: Record<string, string> = {};
@@ -147,13 +147,13 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
   const draftMarkdown =
     typeof parsed.draftMarkdown === 'string' ? parsed.draftMarkdown : exercise ? '' : sourceMarkdown;
 
-  if (!sourceMarkdown && !exercise && !draftMarkdown) return null;
-  return {
+  if (!sourceMarkdown && !exercise && !draftMarkdown && !Object.keys(answersBySet).length) return null;
+  const session: PersistedSession = {
     version: SESSION_VERSION,
     sourceMarkdown,
     difficulty,
     setId: typeof parsed.setId === 'string' ? parsed.setId : null,
-    generationInput: exercise ? generationInput : generationInput,
+    generationInput,
     exercise,
     answers,
     answersBySet,
@@ -161,6 +161,24 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
     grade,
     retryBlankIds: grade ? retryBlankIds : []
   };
+  // An older engine's blanks cannot be graded now: the set is made again when it opens.
+  return exercise && exercise.algorithmVersion !== ALGORITHM_VERSION ? closeOpenSet(session, session.setId) : session;
+}
+
+/**
+ * The session with no set open. The open set's typed answers move to its saved
+ * answers, which follow each blank by its place in the notes when it reopens.
+ */
+export function closeOpenSet(session: PersistedSession, setId: string | null | undefined): PersistedSession {
+  const answersBySet = { ...session.answersBySet };
+  if (setId && session.exercise) {
+    if (Object.values(session.answers).some((value) => value !== '')) {
+      answersBySet[setId] = { answers: session.answers, blanks: session.exercise.blanks };
+    } else {
+      delete answersBySet[setId];
+    }
+  }
+  return { ...session, setId: null, generationInput: null, exercise: null, answers: {}, answersBySet, grade: null, retryBlankIds: [] };
 }
 
 export function serializeSession(session: Omit<PersistedSession, 'version'>): string {
@@ -188,11 +206,20 @@ export function loadSession(storage: StorageLike | null = defaultStorage()): Per
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** A set's blanks as storage keeps them: id and range only. */
+const blankPlaces = (blanks: readonly BlankMetadata[] | undefined) =>
+  (blanks ?? []).map((b) => [b.blankId, b.range.start, b.range.end]);
+
 /**
  * Three-way merge of our outgoing session with what is stored now, using the
  * session this tab last saved as the base: fields we did not change take the
- * stored value, per-set saved answers the other tab added survive, and
- * deletions we made since our last save still land.
+ * stored value, and deletions we made since our last save still land. The
+ * `answers` maps merge per blank against the base (D1, via
+ * mergeAnswersByBlank — the same helper the IndexedDB-path merge uses), so
+ * two tabs studying the same set keep both tabs' typed answers; an
+ * `answersBySet` entry whose answers end up empty and that we deleted is
+ * removed, and its `blanks` metadata takes ours when we changed it, else
+ * the stored entry's.
  */
 function mergeWithStored(
   base: PersistedSession,
@@ -203,10 +230,18 @@ function mergeWithStored(
     sameValue(outgoing[field], base[field]) ? stored[field] : outgoing[field];
   const answersBySet: Record<string, StoredSetAnswers> = {};
   for (const setId of new Set([...Object.keys(base.answersBySet), ...Object.keys(stored.answersBySet), ...Object.keys(outgoing.answersBySet)])) {
-    const chosen = sameValue(outgoing.answersBySet[setId], base.answersBySet[setId])
-      ? stored.answersBySet[setId]
-      : outgoing.answersBySet[setId];
-    if (chosen) answersBySet[setId] = chosen;
+    const baseEntry = base.answersBySet[setId];
+    const storedEntry = stored.answersBySet[setId];
+    const outgoingEntry = outgoing.answersBySet[setId];
+    const answers = mergeAnswersByBlank(baseEntry?.answers, storedEntry?.answers, outgoingEntry?.answers);
+    if (!Object.keys(answers).length && baseEntry && !outgoingEntry) continue;
+    // Compare only what storage keeps of a blank (id and range): the outgoing
+    // session holds full blank objects, the parsed base only those two fields.
+    const blanks =
+      outgoingEntry && !sameValue(blankPlaces(outgoingEntry.blanks), blankPlaces(baseEntry?.blanks))
+        ? outgoingEntry.blanks
+        : (storedEntry?.blanks ?? outgoingEntry?.blanks ?? baseEntry?.blanks ?? []);
+    answersBySet[setId] = { answers, blanks };
   }
   return {
     sourceMarkdown: pick('sourceMarkdown'),
@@ -214,7 +249,7 @@ function mergeWithStored(
     setId: pick('setId'),
     generationInput: pick('generationInput'),
     exercise: pick('exercise'),
-    answers: pick('answers'),
+    answers: mergeAnswersByBlank(base.answers, stored.answers, outgoing.answers),
     answersBySet,
     draftMarkdown: pick('draftMarkdown'),
     grade: pick('grade'),

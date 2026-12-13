@@ -61,13 +61,17 @@ type JournalOperation = {
   writer: string;
   seq: number;
   time: number;
-  op: 'put' | 'remove' | 'clear' | 'patch';
+  op: 'put' | 'remove' | 'clear' | 'patch' | 'oversize';
   key: string;
   value?: string;
   base?: string | null;
   upserts?: TableRow[];
   removeIds?: string[];
   order?: string[];
+  /** Library epoch the writer belonged to (D2); absent on pre-epoch entries. */
+  epoch?: number;
+  /** The row an oversize marker could not journal (D3). */
+  rowId?: string;
 };
 
 const randomWriter = (): string => {
@@ -83,6 +87,133 @@ const journalWriter = randomWriter();
 let journalSeq = 0;
 
 const JOURNAL_MAX_CHARS = 1_000_000;
+
+/**
+ * The library epoch (D2): "Delete everything" and a backup restore replace
+ * the whole library, so they stamp a new epoch — a monotonically increasing
+ * integer plus the writer id — in a small synchronous record. The
+ * localStorage key is the cross-tab source of truth every tab can read
+ * before a commit; the IndexedDB meta row mirrors it inside the replacing
+ * transaction. A tab that loaded an older epoch refuses further writes
+ * (dropped, not save failures) and replay skips journal entries stamped
+ * with an older epoch, so a stale tab can never resurrect replaced data.
+ */
+const EPOCH_KEY = 'blanklearn:epoch:v1';
+const EPOCH_META_KEY = '__blanklearn_epoch_v1';
+type EpochRecord = { epoch: number; writer: string };
+
+function parseEpoch(text: string | null | undefined): EpochRecord | null {
+  if (!text) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const row = parsed as Record<string, unknown>;
+      const n = typeof row.epoch === 'number' ? row.epoch : typeof row.v === 'number' ? row.v : typeof row.n === 'number' ? row.n : NaN;
+      if (Number.isFinite(n)) return { epoch: n, writer: typeof row.writer === 'string' ? row.writer : '' };
+    }
+  } catch {
+    // Fall through to the plain forms below.
+  }
+  const plain = /^(\d+)(?:[:\n](.*))?$/.exec(text.trim());
+  return plain ? { epoch: Number(plain[1]), writer: plain[2] ?? '' } : null;
+}
+
+/** The epoch this tab loaded or last adopted; it only ever moves forward. */
+let ownEpoch: EpochRecord = storedEpoch() ?? { epoch: 0, writer: journalWriter };
+/** The meta row's epoch as last read, so a new stamp stays monotonic without a read. */
+let metaEpoch: EpochRecord | null = null;
+const epochListeners = new Set<() => void>();
+
+function storedEpoch(): EpochRecord | null {
+  try {
+    return parseEpoch(nativeLocalStorage()?.getItem(EPOCH_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function storedEpochNumber(): number {
+  return storedEpoch()?.epoch ?? 0;
+}
+
+/** True when another tab replaced the library after this tab loaded its epoch. */
+export function libraryEpochStale(): boolean {
+  return storedEpochNumber() > ownEpoch.epoch;
+}
+
+function notifyEpochListeners(): void {
+  epochListeners.forEach((listener) => listener());
+}
+
+/** Subscribe to library-epoch changes (a replace elsewhere, or our own stamp). */
+export function subscribeLibraryEpoch(listener: () => void): () => void {
+  epochListeners.add(listener);
+  return () => {
+    epochListeners.delete(listener);
+  };
+}
+
+// A native storage event is the backstop delivery path: it reaches tabs in
+// localStorage mode and any tab whose broadcast was missed.
+try {
+  globalThis.window?.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === EPOCH_KEY || event.key === null) notifyEpochListeners();
+  });
+} catch {
+  // No window (a worker): cross-tab storage events cannot arrive anyway.
+}
+
+/** Stamp a new epoch for a whole-library replacement and adopt it in this tab. */
+function stampNewEpoch(): EpochRecord {
+  const record: EpochRecord = {
+    epoch: Math.max(storedEpochNumber(), ownEpoch.epoch, metaEpoch?.epoch ?? 0) + 1,
+    writer: journalWriter
+  };
+  ownEpoch = record;
+  metaEpoch = record;
+  try {
+    nativeLocalStorage()?.setItem(EPOCH_KEY, JSON.stringify(record));
+  } catch {
+    // The IndexedDB meta row still carries the stamp for the next launch.
+  }
+  notifyEpochListeners();
+  return record;
+}
+
+/**
+ * Fold the meta row into this tab's view at load: the effective stored epoch
+ * is the newer of the localStorage record and the meta row, the localStorage
+ * record is repaired from the meta row when it fell behind, and this tab
+ * adopts it (a tab loading now belongs to the current library).
+ */
+function syncEpochFromRows(rows: readonly Entry[]): EpochRecord {
+  const meta = parseEpoch(rows.find((row) => row.key === EPOCH_META_KEY)?.value);
+  const local = storedEpoch();
+  const effective = meta && (!local || meta.epoch > local.epoch) ? meta : local;
+  if (effective) {
+    metaEpoch = effective;
+    if (effective.epoch > ownEpoch.epoch) ownEpoch = effective;
+    if (!local || effective.epoch > local.epoch) {
+      try {
+        nativeLocalStorage()?.setItem(EPOCH_KEY, JSON.stringify(effective));
+      } catch {
+        // The meta row remains the durable copy.
+      }
+    }
+  }
+  return effective ?? ownEpoch;
+}
+
+/** The error a leftover oversize marker reports through saveHealth (D3). */
+function oversizeJournalError(): Error {
+  try {
+    return new DOMException('A large item could not be journaled', 'OversizeJournal');
+  } catch {
+    const error = new Error('A large item could not be journaled');
+    error.name = 'OversizeJournal';
+    return error;
+  }
+}
 
 function journalKeyFor(op: Pick<JournalOperation, 'op' | 'key'>, part?: number): string {
   const base = `${JOURNAL_PREFIX}${journalWriter}:${encodeURIComponent(op.op === 'clear' ? '__clear__' : op.key)}`;
@@ -107,15 +238,44 @@ function clearJournalSlotsFor(op: Pick<JournalOperation, 'op' | 'key'>): void {
 }
 
 /**
+ * Write the small marker left when a value or a single row cannot be
+ * journaled at all (D3). It rides in this writer's base slot for the key,
+ * so the commit clears it with the operation's other slots, and a leftover
+ * marker at replay is reported through saveHealth instead of the loss
+ * staying silent. Returns the slot id either way so cleanup still runs.
+ */
+function writeOversizeMarker(key: string, rowId?: string): string {
+  const id = journalKeyFor({ op: 'oversize', key });
+  const entry: JournalOperation = {
+    v: 1,
+    writer: journalWriter,
+    seq: ++journalSeq,
+    time: Date.now(),
+    op: 'oversize',
+    key,
+    epoch: ownEpoch.epoch,
+    ...(rowId ? { rowId } : {})
+  };
+  try {
+    nativeLocalStorage()?.setItem(id, JSON.stringify(entry));
+  } catch {
+    // No slot could hold even the marker; the commit's own failure path
+    // still reports through saveHealth.
+  }
+  return id;
+}
+
+/**
  * Write a patch journal, splitting one that exceeds a single slot across
  * numbered part slots (#3): bulk imports are exactly the writes that take
  * longest to commit, so they need the crash copy most. Each part is a
  * complete patch carrying the full row order and a disjoint slice of the
  * upserts/removals, so replay applies them in seq order and lands on the
  * same collection. A part that still does not fit alone (one huge row, or
- * an order longer than a slot) is left unjournaled rather than oversize,
- * but its removals still journal in a removes-only chunk (W3-07), so staged
- * deletions survive a crash even when the huge row itself cannot.
+ * an order longer than a slot) cannot journal its row, so it leaves an
+ * oversize marker (D3), but its removals still journal in a removes-only
+ * chunk (W3-07), so staged deletions survive a crash even when the huge
+ * row itself cannot.
  */
 function writePatchJournal(op: { op: 'patch'; key: string; upserts: TableRow[]; removeIds: string[]; order: string[] }): string[] {
   clearJournalSlotsFor(op);
@@ -129,7 +289,8 @@ function writePatchJournal(op: { op: 'patch'; key: string; upserts: TableRow[]; 
     key: op.key,
     upserts,
     removeIds,
-    order
+    order,
+    epoch: ownEpoch.epoch
   });
   const tryWrite = (entry: JournalOperation): boolean => {
     const text = JSON.stringify(entry);
@@ -169,8 +330,12 @@ function writePatchJournal(op: { op: 'patch'; key: string; upserts: TableRow[]; 
       return;
     }
     // One oversize upsert (or an oversize order) cannot journal; its
-    // removals still can, on their own.
+    // removals still can, on their own. The dropped row leaves a small
+    // marker instead of vanishing silently (D3): if the commit never
+    // lands, replay reports it through saveHealth.
     writeRemovesOnly(removeIds);
+    const marker = writeOversizeMarker(op.key, upserts[0]?.id);
+    if (!ids.includes(marker)) ids.push(marker);
   };
   writeChunk(op.upserts, op.removeIds);
   return ids;
@@ -182,15 +347,17 @@ function writeJournal(op: Omit<JournalOperation, 'v' | 'writer' | 'seq' | 'time'
     if (op.op === 'patch') return writePatchJournal({ op: 'patch', key: op.key, upserts: op.upserts ?? [], removeIds: op.removeIds ?? [], order: op.order ?? [] });
     const seq = ++journalSeq;
     const id = journalKeyFor(op);
-    const entry: JournalOperation = { v: 1, writer: journalWriter, seq, time: Date.now(), ...op };
+    const entry: JournalOperation = { v: 1, writer: journalWriter, seq, time: Date.now(), epoch: ownEpoch.epoch, ...op };
     const text = JSON.stringify(entry);
     // A whole-value journal row this large cannot fit in the small
     // synchronous journal anyway. Remove the superseded operation first:
     // replaying it after the larger committed write would restore stale bytes.
-    // (Collection writes journal as patches above, chunked to fit.)
+    // (Collection writes journal as patches above, chunked to fit.) The
+    // oversize marker (D3) takes the slot instead, so a crash before the
+    // commit lands is reported rather than silently losing the value.
     if (text.length > JOURNAL_MAX_CHARS) {
       clearJournalSlotsFor(op);
-      return [];
+      return op.key.startsWith(PREFIX) ? [writeOversizeMarker(op.key)] : [];
     }
     // The writer id keeps one tab's cleanup from erasing another tab's copy;
     // one slot per key keeps rapid typing from filling the small journal with
@@ -275,7 +442,7 @@ function parseJournal(key: string, text: string): { id: string; entry: JournalOp
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
     const row = entry as JournalOperation;
     if (row.v !== 1 || typeof row.writer !== 'string' || typeof row.seq !== 'number') return null;
-    if (row.op !== 'put' && row.op !== 'remove' && row.op !== 'clear' && row.op !== 'patch') return null;
+    if (row.op !== 'put' && row.op !== 'remove' && row.op !== 'clear' && row.op !== 'patch' && row.op !== 'oversize') return null;
     if (typeof row.key !== 'string' || (row.op !== 'clear' && !row.key.startsWith(PREFIX))) return null;
     if (row.op === 'put' && typeof row.value !== 'string') return null;
     if (row.op === 'patch' && (!Array.isArray(row.upserts) || !Array.isArray(row.removeIds) || !Array.isArray(row.order))) return null;
@@ -418,26 +585,85 @@ const isSessionObject = (value: Record<string, unknown> | null): value is Record
   value !== null && value.version === 1 && 'sourceMarkdown' in value && ('answersBySet' in value || 'draftMarkdown' in value);
 
 /**
- * Merge a study session another tab saved over ours (#2). Fields this write
- * did not change since the base take the stored value, and per-set saved
- * answers are unioned (this write wins a set both tabs changed), so two tabs
- * studying different sets keep each other's unfinished answers. Deletions of
- * a per-set entry only land when no other tab changed the session in between
- * (the same-value early returns above), never over a concurrent save.
+ * Three-way merge of one blank-id → answer map (#2, D1): for each blank, an
+ * outgoing value equal to the base takes the stored value (so the other
+ * tab's typing survives); anything else takes the outgoing value, including
+ * a blank both tabs changed and a blank only this tab added. A blank this
+ * side deleted (in the base, absent outgoing) is deleted only when the
+ * stored side still equals the base; a stored edit to it is kept.
+ * `storage.ts` merges typed sessions with this same helper.
+ */
+export function mergeAnswersByBlank<T>(
+  base: Readonly<Record<string, T>> | undefined,
+  stored: Readonly<Record<string, T>> | undefined,
+  outgoing: Readonly<Record<string, T>> | undefined
+): Record<string, T> {
+  const b = base ?? {};
+  const s = stored ?? {};
+  const o = outgoing ?? {};
+  const has = (record: Readonly<Record<string, T>>, id: string): boolean => Object.prototype.hasOwnProperty.call(record, id);
+  const out: Record<string, T> = {};
+  for (const id of new Set([...Object.keys(b), ...Object.keys(s), ...Object.keys(o)])) {
+    if (has(o, id)) {
+      if (!has(b, id) || !sameJson(o[id], b[id])) out[id] = o[id]!;
+      else if (has(s, id)) out[id] = s[id]!;
+    } else if (!has(b, id)) {
+      if (has(s, id)) out[id] = s[id]!;
+    } else if (has(s, id) && !sameJson(s[id], b[id])) {
+      out[id] = s[id]!;
+    }
+  }
+  return out;
+}
+
+/**
+ * Merge a study session another tab saved over ours (#2, D1). Fields this
+ * write did not change since the base take the stored value, while `answers`
+ * and each `answersBySet[setId].answers` merge per blank against the base
+ * (see mergeAnswersByBlank), so two tabs studying the same set keep both
+ * tabs' typed answers. An entry whose answers end up empty and that this
+ * write deleted is removed; `blanks` metadata takes this write's when it
+ * changed them, else the stored entry's.
  */
 function mergeSessionText(base: string | null, current: string, next: string): string | null {
   const nextObject = parseRecord(next);
   const currentObject = parseRecord(current);
   if (!isSessionObject(nextObject) || !isSessionObject(currentObject)) return null;
   const baseObject = parseRecord(base) ?? {};
+  const asRecord = (value: unknown): Record<string, unknown> =>
+    value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const merged: Record<string, unknown> = {};
   for (const key of [...Object.keys(nextObject), ...Object.keys(currentObject), ...Object.keys(baseObject)]) {
     if (key in merged) continue;
+    if (key === 'answers') {
+      if ('answers' in nextObject || 'answers' in currentObject) {
+        merged.answers = mergeAnswersByBlank(asRecord(baseObject.answers), asRecord(currentObject.answers), asRecord(nextObject.answers));
+      }
+      continue;
+    }
     if (key === 'answersBySet') {
-      const asRecord = (value: unknown): Record<string, unknown> =>
-        value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-      const union = { ...asRecord(currentObject.answersBySet), ...asRecord(nextObject.answersBySet) };
-      if (Object.keys(union).length || 'answersBySet' in nextObject || 'answersBySet' in currentObject) merged.answersBySet = union;
+      const baseBySet = asRecord(baseObject.answersBySet);
+      const storedBySet = asRecord(currentObject.answersBySet);
+      const nextBySet = asRecord(nextObject.answersBySet);
+      const bySet: Record<string, unknown> = {};
+      for (const setId of new Set([...Object.keys(baseBySet), ...Object.keys(storedBySet), ...Object.keys(nextBySet)])) {
+        const present = (map: Record<string, unknown>): boolean => Object.prototype.hasOwnProperty.call(map, setId);
+        const baseEntry = present(baseBySet) ? asRecord(baseBySet[setId]) : undefined;
+        const storedEntry = present(storedBySet) ? asRecord(storedBySet[setId]) : undefined;
+        const nextEntry = present(nextBySet) ? asRecord(nextBySet[setId]) : undefined;
+        const answers = mergeAnswersByBlank(
+          baseEntry ? asRecord(baseEntry.answers) : undefined,
+          storedEntry ? asRecord(storedEntry.answers) : undefined,
+          nextEntry ? asRecord(nextEntry.answers) : undefined
+        );
+        if (!Object.keys(answers).length && baseEntry && !nextEntry) continue;
+        const blanksFrom = nextEntry && !sameJson(nextEntry.blanks, baseEntry?.blanks) ? nextEntry : storedEntry;
+        const shaped: Record<string, unknown> = { ...(blanksFrom ?? nextEntry ?? storedEntry ?? {}), answers };
+        const blanks = blanksFrom?.blanks ?? nextEntry?.blanks ?? storedEntry?.blanks ?? baseEntry?.blanks;
+        if (blanks !== undefined) shaped.blanks = blanks;
+        bySet[setId] = shaped;
+      }
+      if (Object.keys(bySet).length || 'answersBySet' in nextObject || 'answersBySet' in currentObject) merged.answersBySet = bySet;
       continue;
     }
     const chosen = sameJson(nextObject[key], baseObject[key]) ? currentObject[key] : nextObject[key];
@@ -678,6 +904,17 @@ function parseMigrationMeta(value: string | undefined): MigrationMeta {
 /** Copy legacy keys and replay journaled writes, verifying IndexedDB before removing their recovery copies. */
 async function migrateLocalStorage(db: IDBDatabase): Promise<void> {
   const rows = await readEntries(db);
+  // This tab loads into the current library: adopt the effective stored
+  // epoch (localStorage record or meta row, whichever is newer) before
+  // replay decides which journal entries belong to it (D2).
+  const storedEpochRecord = syncEpochFromRows(rows);
+  if (storedEpochRecord.epoch > 0) {
+    try {
+      await writeRaw([{ key: EPOCH_META_KEY, value: JSON.stringify(storedEpochRecord) }]);
+    } catch {
+      // The localStorage record still carries the epoch for this launch.
+    }
+  }
   const metaRow = rows.find((row) => row.key === MIGRATION_KEY);
   const meta = parseMigrationMeta(metaRow?.value);
   const firstMigration = !metaRow;
@@ -689,7 +926,9 @@ async function migrateLocalStorage(db: IDBDatabase): Promise<void> {
       const key = local.key(i);
       const value = key ? local.getItem(key) : null;
       if (!key || value === null) continue;
-      if (key.startsWith(PREFIX)) legacy.set(key, value);
+      // The epoch record shares the prefix but is not a library entry: it
+      // must neither migrate into IndexedDB nor be removed as a legacy copy.
+      if (key.startsWith(PREFIX) && key !== EPOCH_KEY) legacy.set(key, value);
       else if (key.startsWith(JOURNAL_PREFIX)) {
         const parsed = parseJournal(key, value);
         if (parsed) journaled.push({ ...parsed, raw: value });
@@ -726,6 +965,17 @@ async function migrateLocalStorage(db: IDBDatabase): Promise<void> {
   // keeping it for a live writer would replay the stale operation forever.
   let replayFailed = false;
   for (const { entry } of journaled) {
+    // Entries stamped with an older epoch than the stored one belong to a
+    // library that was replaced (D2): replaying them would resurrect it.
+    // Entries from before epochs existed carry no stamp: they count as epoch 0,
+    // so they still replay until the first replace and never after it.
+    if ((typeof entry.epoch === 'number' ? entry.epoch : 0) < storedEpochRecord.epoch) continue;
+    // A leftover oversize marker (D3) applies nothing; it reports through
+    // saveHealth that a large item may not have saved before the close.
+    if (entry.op === 'oversize') {
+      notifyWriteFailure(entry.key, oversizeJournalError());
+      continue;
+    }
     try {
       if (entry.op === 'put' && typeof entry.value === 'string') {
         const committed = await writeMergedRaw(entry.key, entry.value, entry.base ?? null);
@@ -782,12 +1032,13 @@ export function initClientStorage(): Promise<void> {
       durableValues.clear();
       const rows = await readEntries(database);
       for (const row of rows) {
-        if (row.key.startsWith(PREFIX)) {
+        if (row.key.startsWith(PREFIX) && row.key !== EPOCH_KEY) {
           cache.set(row.key, row.value);
           durableValues.set(row.key, row.value);
         }
       }
       applyVersionsRow(rows);
+      syncEpochFromRows(rows);
       mode = 'indexeddb';
     } catch (error) {
       // A write-side migration failure must not hide entries already saved in
@@ -799,7 +1050,7 @@ export function initClientStorage(): Promise<void> {
         let hasLegacyCopy = false;
         if (local) {
           for (let i = 0; i < local.length; i += 1) {
-            if (local.key(i)?.startsWith(PREFIX)) {
+            if (local.key(i)?.startsWith(PREFIX) && local.key(i) !== EPOCH_KEY) {
               hasLegacyCopy = true;
               break;
             }
@@ -811,12 +1062,13 @@ export function initClientStorage(): Promise<void> {
           durableValues.clear();
           const rows = await readEntries(database);
           for (const row of rows) {
-            if (row.key.startsWith(PREFIX)) {
+            if (row.key.startsWith(PREFIX) && row.key !== EPOCH_KEY) {
               cache.set(row.key, row.value);
               durableValues.set(row.key, row.value);
             }
           }
           applyVersionsRow(rows);
+          syncEpochFromRows(rows);
           mode = 'indexeddb';
           return;
         }
@@ -879,18 +1131,36 @@ function ensureChannel(): BroadcastChannel | null {
           durableValues.clear();
           const rows = await readEntries(database);
           for (const row of rows) {
-            if (row.key.startsWith(PREFIX)) {
+            if (row.key.startsWith(PREFIX) && row.key !== EPOCH_KEY) {
               cache.set(row.key, row.value);
               durableValues.set(row.key, row.value);
             }
           }
           applyVersionsRow(rows);
+          // The replacing tab stamped a new epoch (D2); this tab keeps its
+          // older remembered epoch and turns stale instead of adopting it.
+          // The meta row only repairs the localStorage record if it lagged.
+          const metaRecord = parseEpoch(rows.find((row) => row.key === EPOCH_META_KEY)?.value);
+          if (metaRecord) {
+            metaEpoch = metaRecord;
+            const local = storedEpoch();
+            if (!local || metaRecord.epoch > local.epoch) {
+              try {
+                nativeLocalStorage()?.setItem(EPOCH_KEY, JSON.stringify(metaRecord));
+              } catch {
+                // The meta row remains readable at the next load.
+              }
+            }
+          }
+          notifyEpochListeners();
           emitStorageEvent(null, null);
         });
         return;
       }
       if (message.key === null) {
         cache.clear();
+        // A clear elsewhere stamped a new epoch (D2): re-check ours.
+        notifyEpochListeners();
         emitStorageEvent(null, null);
         return;
       }
@@ -1055,14 +1325,46 @@ function replaceLocalStorage(entries: ReadonlyMap<string, string>): void {
  * restore leaves the old library untouched.
  */
 export async function replaceClientStorageEntries(entries: Record<string, string>): Promise<void> {
-  const clean = new Map(Object.entries(entries).filter(([key, value]) => key.startsWith(PREFIX) && typeof value === 'string'));
+  const clean = new Map(Object.entries(entries).filter(([key, value]) => key.startsWith(PREFIX) && key !== EPOCH_KEY && typeof value === 'string'));
   await initClientStorage();
   if (clientStorageKind() === 'localstorage') {
     replaceLocalStorage(clean);
+    // The replacement landed; stamp its epoch (D2) for other tabs to refuse.
+    stampNewEpoch();
     return;
   }
   await runQueued(async () => {
-    await replaceRaw([...clean].map(([key, value]) => ({ key, value })));
+    // Stamp the new epoch in the same breath as the replacement (D2): other
+    // tabs refuse writes from here on, and journal replay skips entries from
+    // the replaced library. A refused restore rolls the stamp back.
+    const previousEpochText = (() => {
+      try {
+        return nativeLocalStorage()?.getItem(EPOCH_KEY) ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    const previousOwnEpoch = ownEpoch;
+    const previousMetaEpoch = metaEpoch;
+    const record = stampNewEpoch();
+    try {
+      await replaceRaw([
+        ...[...clean].map(([key, value]) => ({ key, value })),
+        { key: EPOCH_META_KEY, value: JSON.stringify(record) }
+      ]);
+    } catch (error) {
+      try {
+        const local = nativeLocalStorage();
+        if (previousEpochText === null) local?.removeItem(EPOCH_KEY);
+        else local?.setItem(EPOCH_KEY, previousEpochText);
+      } catch {
+        // Best effort; the meta row still holds the previous epoch.
+      }
+      ownEpoch = previousOwnEpoch;
+      metaEpoch = previousMetaEpoch;
+      notifyEpochListeners();
+      throw error;
+    }
     // Every operation journaled before the restore committed was based on the
     // replaced library; replaying one on the next launch would undo the restore.
     clearJournalEntriesBefore(Date.now());
@@ -1084,13 +1386,17 @@ export async function replaceClientStorageEntries(entries: Record<string, string
  * removes. In localStorage mode the removes are synchronous already.
  */
 export function clearAllClientStorageEntries(): void {
+  // Stamp the new epoch first (D2): from here other tabs refuse writes and
+  // replay skips their journals, and this tab adopts the epoch so its own
+  // wipe below is not refused. The epoch record itself survives the wipe.
+  const record = stampNewEpoch();
   if (mode === 'localstorage') {
     const local = nativeLocalStorage();
     if (local) {
       const keys: string[] = [];
       for (let i = 0; i < local.length; i += 1) {
         const key = local.key(i);
-        if (key?.startsWith(PREFIX)) keys.push(key);
+        if (key?.startsWith(PREFIX) && key !== EPOCH_KEY) keys.push(key);
       }
       for (const key of keys) clientStorage.removeItem(key);
     }
@@ -1103,7 +1409,7 @@ export function clearAllClientStorageEntries(): void {
   cache.clear();
   broadcast(null, null);
   enqueue('', async () => {
-    await replaceRaw([]);
+    await replaceRaw([{ key: EPOCH_META_KEY, value: JSON.stringify(record) }]);
     durableValues.clear();
     clearJournalEntry(journalId);
     broadcastReplace();
@@ -1128,6 +1434,13 @@ export const clientStorage: Storage = {
     return cachedGet(key);
   },
   setItem(key: string, value: string): void {
+    // A tab whose library was replaced in another tab refuses writes (D2):
+    // dropped silently here, never reported as a save failure; the epoch
+    // notice tells the learner to reload.
+    if (libraryEpochStale()) {
+      notifyEpochListeners();
+      return;
+    }
     if (mode === 'localstorage') {
       const local = nativeLocalStorage();
       if (!local) throw new Error('No storage');
@@ -1149,6 +1462,12 @@ export const clientStorage: Storage = {
     enqueue(key, async () => {
       if (pendingWriteByKey.get(key) !== turn) return; // superseded before starting (#4)
       pendingWriteByKey.delete(key);
+      // Backstop (D2): the library may have been replaced while this write
+      // queued. The journal entry carries the older epoch, so replay skips it.
+      if (libraryEpochStale()) {
+        notifyEpochListeners();
+        return;
+      }
       const committed = await writeMergedRaw(key, value, base);
       durableValues.set(key, committed);
       if (writeVersions.get(key) === version) clearJournalEntry(journalId);
@@ -1160,6 +1479,10 @@ export const clientStorage: Storage = {
     });
   },
   removeItem(key: string): void {
+    if (libraryEpochStale()) {
+      notifyEpochListeners();
+      return;
+    }
     if (mode === 'localstorage') {
       const local = nativeLocalStorage();
       if (!local) throw new Error('No storage');
@@ -1174,6 +1497,10 @@ export const clientStorage: Storage = {
     cache.delete(key);
     broadcast(key, null);
     enqueue(key, async () => {
+      if (libraryEpochStale()) {
+        notifyEpochListeners();
+        return;
+      }
       await writeRaw([], [key]);
       durableValues.delete(key);
       if (writeVersions.get(key) === version) clearJournalEntry(journalId);
@@ -1181,6 +1508,12 @@ export const clientStorage: Storage = {
     });
   },
   clear(): void {
+    if (libraryEpochStale()) {
+      notifyEpochListeners();
+      return;
+    }
+    // Clearing the whole library is a replacement (D2): stamp its epoch.
+    const record = stampNewEpoch();
     if (mode === 'localstorage') {
       const local = nativeLocalStorage();
       if (!local) throw new Error('No storage');
@@ -1190,6 +1523,7 @@ export const clientStorage: Storage = {
         if (key?.startsWith(PREFIX)) existed.push(key);
       }
       local.clear();
+      stampNewEpoch();
       bumpVersionsLocal(existed);
       return;
     }
@@ -1198,7 +1532,7 @@ export const clientStorage: Storage = {
     cache.clear();
     broadcast(null, null);
     enqueue('', async () => {
-      await replaceRaw([]);
+      await replaceRaw([{ key: EPOCH_META_KEY, value: JSON.stringify(record) }]);
       durableValues.clear();
       clearJournalEntry(journalId);
       broadcastReplace();

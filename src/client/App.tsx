@@ -33,8 +33,8 @@ import { currentRoute, type Route } from './route';
 import { loadProgress } from './studyStore';
 import { downloadTextFile } from './exportAnki';
 import { SAMPLE_MARKDOWN } from './sample';
-import { loadSession } from './storage';
-import { retryUnsaved, unsavedEntries, useSaveProblem } from './saveHealth';
+import { closeOpenSet, loadSession } from './storage';
+import { retryUnsaved, unsavedEntries, useLibraryReplaced, useOversizeKind, useSaveProblem } from './saveHealth';
 import { canonicalSetId, loadRecent, newSetId, titleFromMarkdown, type RecentQuiz } from './recent';
 import type { SharedSet } from './share';
 import './styles/app.css';
@@ -64,7 +64,7 @@ export default function App() {
     const setId = restoredSetId(saved, initialRecentList);
     const routeSetId = initialRoute.view === 'set' ? canonicalSetId(initialRecentList, initialRoute.setId) : null;
     const keep = initialRoute.view !== 'set' || setId === routeSetId;
-    return { session: keep ? saved : null, setId: keep ? setId : null };
+    return keep ? { session: saved, setId } : { session: closeOpenSet(saved, setId), setId: null };
   });
 
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +119,9 @@ export default function App() {
   const [toast, showToast, dismissToast] = useToast();
   /** Set when the browser refused a write (#193); stays until everything is saved. */
   const saveProblem = useSaveProblem();
+  const oversizeKind = useOversizeKind();
+  /** This tab's library was replaced in another tab (D2); writes are refused until reload. */
+  const libraryReplaced = useLibraryReplaced();
   const [retryFailed, setRetryFailed] = useState(false);
   const saveStatusRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -279,6 +282,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
 
           <StatusAlerts
             saveProblem={saveProblem}
+            oversizeKind={oversizeKind}
+            libraryReplaced={libraryReplaced}
             retryFailed={retryFailed}
             exportUnsavedBackup={exportUnsavedBackup}
             retrySaving={retrySaving}

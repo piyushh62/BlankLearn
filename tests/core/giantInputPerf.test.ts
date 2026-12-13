@@ -128,7 +128,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 0,
         "candidateCount": 1081,
         "clozeHash": "0b762cb4c000a6de",
-        "exerciseId": "ex_4947d7bea3810787b94d",
+        "exerciseId": "ex_6117c5990f6e5a10e3d2",
       }
     `);
   });
@@ -142,7 +142,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 0,
         "candidateCount": 1073,
         "clozeHash": "069b0617e454faf1",
-        "exerciseId": "ex_53862a77308006a41a07",
+        "exerciseId": "ex_692f1b58de527ae82b00",
       }
     `);
   });
@@ -156,7 +156,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 0,
         "candidateCount": 1081,
         "clozeHash": "e607e3a6c6be45e8",
-        "exerciseId": "ex_4538efe30211c763f739",
+        "exerciseId": "ex_08b82a4cb6826fd7163b",
       }
     `);
   });
@@ -170,7 +170,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 0,
         "candidateCount": 900,
         "clozeHash": "89af21d103fdd39a",
-        "exerciseId": "ex_76981f9f404616ac799a",
+        "exerciseId": "ex_bdadae051662e1d2a33f",
       }
     `);
   });
@@ -184,7 +184,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 0,
         "candidateCount": 529,
         "clozeHash": "fdfeca4d8d0fd6fd",
-        "exerciseId": "ex_42fa1fde1e944df043d2",
+        "exerciseId": "ex_6e6022a37600bc57b64c",
       }
     `);
   });
@@ -250,7 +250,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 50,
         "candidateCount": 2113,
         "clozeHash": "5349131afc6a12e7",
-        "exerciseId": "ex_39b4feccb6fc97f0a336",
+        "exerciseId": "ex_53a174756f88b141c8e9",
       }
     `);
   });
@@ -281,7 +281,7 @@ describe('giant-input output pins (pre-fix behaviour)', () => {
         "blankCount": 0,
         "candidateCount": 2126,
         "clozeHash": "c086d6feaffcc91e",
-        "exerciseId": "ex_1114f9a8589a62214ef7",
+        "exerciseId": "ex_b5f82f20e0e52c2e79c9",
       }
     `);
   });

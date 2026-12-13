@@ -1,5 +1,5 @@
 import { ALGORITHM_VERSION, MAX_SOURCE_BYTES } from './constants.js';
-import { extractCandidates } from './candidates.js';
+import { extractCandidates, spacelessScriptWarning } from './candidates.js';
 import {
   candidateIdOf,
   isFillOnlySeed,
@@ -334,6 +334,10 @@ export function generateClozeInternal(
     });
   }
   if (finalSelection.length === 0 && explicitTarget !== 0) {
+    if (!warnings.some((warning) => warning.code === 'SPACELESS_SCRIPT')) {
+      const spaceless = spacelessScriptWarning(parsed);
+      if (spaceless) warnings.push(spaceless);
+    }
     warnings.push({
       code: 'NO_USABLE_BLANKS',
       message:

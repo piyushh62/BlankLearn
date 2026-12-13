@@ -545,6 +545,16 @@ function compatBase(req: Pick<ChatRequest, 'provider' | 'baseUrl'>): string {
   return trimSlash(providerInfo(req.provider).baseUrl ?? '');
 }
 
+/**
+ * Connections (endpoint + model) whose server refused `max_tokens` and takes
+ * `max_completion_tokens` instead. Learned from a refused request, kept in
+ * this tab's memory only, and keyed by endpoint and model — never by key.
+ */
+const completionTokenModels = new Set<string>();
+
+const tokenParamKey = (req: Pick<ChatRequest, 'provider' | 'model' | 'baseUrl'>): string =>
+  `${compatBase(req)}\0${req.model.trim() || providerInfo(req.provider).defaultModel}`;
+
 /** The HTTP request for one streamed chat reply. Keys go in headers, never in the URL. */
 export function buildRequest(req: ChatRequest): { url: string; init: { method: 'POST'; headers: Record<string, string>; body: string } } {
   const model = req.model.trim() || providerInfo(req.provider).defaultModel;
@@ -606,7 +616,8 @@ export function buildRequest(req: ChatRequest): { url: string; init: { method: '
             model,
             stream: true,
             // OpenAI's newer models refuse max_tokens; elsewhere it keeps OpenRouter from reserving a model's whole limit.
-            ...(info.omitMaxTokens ? {} : { max_tokens: req.maxTokens ?? 8192 }),
+            // A server that refused it once (streamEvents) gets the newer name directly from then on.
+            ...(info.omitMaxTokens ? {} : { [completionTokenModels.has(tokenParamKey(req)) ? 'max_completion_tokens' : 'max_tokens']: req.maxTokens ?? 8192 }),
             messages: openAiMessages(req.system, req.messages),
             ...(req.jsonSchema
               ? { response_format: { type: 'json_schema', json_schema: { name: req.jsonSchema.name, schema: req.jsonSchema.schema, strict: true } } }
@@ -711,7 +722,9 @@ export type StreamEvent =
   | { type: 'tool-call-end'; call: ToolCall }
   | { type: 'error'; message: string }
   | { type: 'finish'; reason: string }
-  | { type: 'done' };
+  | { type: 'done' }
+  /** The body ended with no finish reason and no done marker, but text had arrived. */
+  | { type: 'unterminated' };
 
 const THINK_OPEN = '<think>';
 const THINK_CLOSE = '</think>';
@@ -1057,6 +1070,10 @@ function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
  * while nothing has been yielded yet — once the learner has seen part of a
  * reply, retrying would repeat it, so the failure stands. `retrySleep`
  * overrides the wait between attempts (tests pass an instant one).
+ *
+ * A 400 that refuses `max_tokens` before anything arrives is retried once,
+ * at once, with `max_completion_tokens`; that endpoint and model then keep
+ * the newer name for this tab session (see buildRequest).
  */
 export async function* streamEvents(
   req: ChatRequest,
@@ -1067,7 +1084,8 @@ export async function* streamEvents(
   const info = providerInfo(req.provider);
   if (info.keyRequired && !req.apiKey.trim()) throw new AiError(`Add your ${info.label} key in Settings first.`);
   if (info.ownEndpoint && !/^https?:\/\//.test(req.baseUrl ?? '')) throw new AiError(`${missingAddress(info)} in Settings first.`);
-  const { url, init } = buildRequest(req);
+  let { url, init } = buildRequest(req);
+  let tokenRetried = false;
   const unreachable =
     info.ownEndpoint
       ? `Couldn't reach ${trimSlash(req.baseUrl ?? '')}. Check the server is running and allows requests from this site.`
@@ -1094,6 +1112,22 @@ export async function* streamEvents(
         void res.body?.cancel().catch(() => undefined);
         await sleep(retryDelayMs(attempt, res));
         continue;
+      }
+      // Before any reply bytes: a server that refuses the `max_tokens` this
+      // request sent (the newer name is already sent once it is remembered,
+      // and some presets send neither) gets one immediate retry under that
+      // newer name, and keeps it this session. Only the readable, redacted
+      // error text is matched against.
+      if (!tokenRetried && res.status === 400 && info.wire === 'openai-compatible' && init.body.includes('"max_tokens"')) {
+        const message = await describeFailure(res, req);
+        if (/max_completion_tokens/.test(message) || (/max_tokens/.test(message) && /(unsupported|not supported|unknown parameter)/i.test(message))) {
+          tokenRetried = true;
+          completionTokenModels.add(tokenParamKey(req));
+          ({ url, init } = buildRequest(req));
+          attempt -= 1;
+          continue;
+        }
+        throw new AiError(message, res.status);
       }
       throw new AiError(await describeFailure(res, req), res.status);
     }
@@ -1126,11 +1160,15 @@ async function* streamResponse(
   const decoder = new TextDecoder();
   let buffer = '';
   let finished = false;
+  /** What arrived: 1 for reply text, 2 for a started tool call. */
+  let arrived = 0;
   /** Yields the events; true once the reply has said it is done. */
   const handle = function* (events: readonly StreamEvent[]): Generator<StreamEvent, boolean> {
     for (const event of events) {
       if (event.type === 'error') throw new AiError(redact(`${info.label}: ${event.message}`, req.apiKey));
       if (event.type === 'finish') finished = true;
+      if (event.type === 'text' && event.text) arrived |= 1;
+      else if (event.type === 'tool-call-start') arrived |= 2;
       if (event.type === 'done') return true;
       noteYield();
       yield event;
@@ -1138,6 +1176,16 @@ async function* streamResponse(
     return false;
   };
   const drain = (sse: readonly SseEvent[]) => sse.flatMap((e) => reader.read(e));
+  /**
+   * The body ended. Said it was finished: nothing more. A started tool call
+   * or no text at all still fails mid-reply; text alone is kept and marked
+   * `unterminated`, so the caller can say it may be cut off.
+   */
+  const endOfBody = function* (): Generator<StreamEvent> {
+    if (finished) return;
+    if (arrived !== 1) throw new AiError(`${info.label} stopped mid-reply.`);
+    yield* handle([{ type: 'unterminated' }]);
+  };
 
   if (!res.body) {
     let bodyText: string;
@@ -1148,7 +1196,8 @@ async function* streamResponse(
       throw new UnreachableError(unreachable);
     }
     const { events } = parseSse(`${bodyText}\n\n`);
-    yield* handle([...drain(events), ...reader.finish()]);
+    if (yield* handle([...drain(events), ...reader.finish()])) return;
+    yield* endOfBody();
     return;
   }
   const body = res.body.getReader();
@@ -1169,10 +1218,11 @@ async function* streamResponse(
       buffer = rest;
       if (yield* handle(drain(events))) return;
       if (done) {
-        yield* handle(reader.finish());
-        // No finish reason and no done marker: the stream was cut off. What
-        // arrived has been yielded; fail rather than pass it off as complete.
-        if (!finished) throw new AiError(`${info.label} stopped mid-reply.`);
+        if (yield* handle(reader.finish())) return;
+        // No finish reason and no done marker: what arrived has been yielded.
+        // Text alone is kept, marked unterminated; a started tool call or an
+        // empty reply still fails rather than passing off as complete.
+        yield* endOfBody();
         return;
       }
     }

@@ -1,4 +1,4 @@
-import type { Candidate, CandidateKind, GenerationInput, ProtectedSpan, SourceRange } from './types.js';
+import type { Candidate, CandidateKind, ClozeWarning, GenerationInput, ProtectedSpan, SourceRange } from './types.js';
 import type { CandidateExtraction, ParsedDocument, ParsedTextNode } from './internal.js';
 import { resolveDifficulty } from './difficulty.js';
 import {
@@ -8,7 +8,7 @@ import {
 } from './substantive.js';
 import { buildRangeIndex, rangeKeyOf, type RangeIndex } from './ranges.js';
 import { MAX_CANDIDATES, MAX_SOURCE_BYTES } from './constants.js';
-import { COMMON_CLAUSE_VERBS } from './illustrative.js';
+import { COMMON_CLAUSE_VERBS, isSentenceEndDot } from './illustrative.js';
 import {
   STOPWORDS,
   TERM_SHADOW_MAX_WORDS,
@@ -24,7 +24,9 @@ import {
   enumeratePhrases,
   enumerateNominalRuns,
   hasBarePredicateWithObject,
+  isAdverbToken,
   isBareFunctionWord,
+  isModifierToken,
   isSupportingDeterminer,
   isThirdPersonLike,
   requiresThirdPersonDisambiguation,
@@ -117,6 +119,37 @@ const GENE_SYMBOL_RE = /^\p{Lu}{2,}\d+[A-Za-z]*$/u;
 const OVERLONG_SPACELESS_CJK_RE =
   /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]+$/u;
 const MAX_SPACELESS_CJK_CHARS = 12;
+/** Scripts written without spaces between words. Splitting them needs ICU
+ * segmentation, which is locale-dependent and would break determinism, so
+ * their runs stay ineligible; D7 explains that instead of staying silent. */
+const SPACELESS_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const LETTER_RE = /\p{L}/u;
+const SPACELESS_WARNING_MESSAGE =
+  "Blanks need spaces between words, so Chinese, Japanese and Thai text can't be blanked automatically yet.";
+/** A capitalised single word (initial upper, rest lower): the shape of a
+ * determiner-less sentence subject (`Chloroplast converts ...`). */
+const CAPITALISED_WORD_RE = /^\p{Lu}\p{Ll}+$/u;
+
+/** True when the source span holds a real sentence terminator. A dot that ends
+ * an abbreviation (`e.g.`, `Dr.`) is not one unless it closes the span, so
+ * `... sunlight e.g. energy in plants` stays a fragment while
+ * `... sunlight into vitamin C.` is a sentence. */
+function hasSentenceTerminator(source: string, from: number, to: number): boolean {
+  for (let i = from; i < to; i += 1) {
+    const ch = source[i] as string;
+    if (ch === '!' || ch === '?') return true;
+    if (ch === '.' && (isSentenceEndDot(source, i) || /^["'”’)\]\s]*$/u.test(source.slice(i + 1, to)))) return true;
+  }
+  return false;
+}
+
+/** True when the text before `index` ends in an abbreviation dot (`e.g. |energy`). */
+function followsAbbreviationDot(source: string, index: number): boolean {
+  let previous = index - 1;
+  while (previous >= 0 && /["'”’)\]\s]/u.test(source[previous] as string)) previous -= 1;
+  return source[previous] === '.' && !isSentenceEndDot(source, previous);
+}
 
 type TokClass = TermTokenClass;
 type Tok = TermToken;
@@ -172,6 +205,60 @@ function validateChemistry(token: string): boolean {
 // node; caching by node identity removes that repeated scan on 100 KiB input
 // without making token arrays globally reachable across requests.
 const TOKEN_CACHE = new WeakMap<ParsedTextNode, Tok[]>();
+
+/**
+ * Verbs a determiner-less subject may be followed by (D6): the shared common
+ * clause verbs plus everyday science predicates. Used only by the bare-subject
+ * rule, so the phrase proof and card definitions keep their closed set.
+ */
+const BARE_SUBJECT_VERBS = new Set([
+  'activate', 'catalyse', 'catalyze', 'control', 'cushion', 'decompose', 'destroy', 'detect', 'digest', 'encode',
+  'filter', 'infect', 'inhibit', 'link', 'protect', 'prevent', 'pump', 'regulate', 'remove', 'secrete', 'sense',
+  'signal', 'stimulate', 'support', 'synthesise', 'synthesize', 'transmit', 'trap'
+]);
+
+const PROSE_BLOCK_TYPES = new Set(['paragraph', 'list-item', 'blockquote', 'table-cell']);
+
+/** Prose blocks written mostly (by letters) in a script without spaces between words (D7). */
+function mostlySpacelessProseBlocks(parsed: ParsedDocument): ParsedDocument['blocks'] {
+  if (!parsed.textNodes.some((node) => SPACELESS_SCRIPT_RE.test(node.text))) return [];
+  const counts = new Map<string, { letters: number; spaceless: number }>();
+  for (const node of parsed.textNodes) {
+    const count = counts.get(node.blockId) ?? { letters: 0, spaceless: 0 };
+    for (const ch of node.text) {
+      if (!LETTER_RE.test(ch)) continue;
+      count.letters += 1;
+      if (SPACELESS_SCRIPT_RE.test(ch)) count.spaceless += 1;
+    }
+    counts.set(node.blockId, count);
+  }
+  return parsed.blocks.filter((block) => {
+    if (!PROSE_BLOCK_TYPES.has(block.type)) return false;
+    const count = counts.get(block.blockId);
+    return count !== undefined && count.letters >= 4 && count.spaceless * 2 > count.letters;
+  });
+}
+
+function spacelessWarning(block: ParsedDocument['blocks'][number]): ClozeWarning {
+  return { code: 'SPACELESS_SCRIPT', message: SPACELESS_WARNING_MESSAGE, range: { start: block.range.start, end: block.range.end } };
+}
+
+/**
+ * The SPACELESS_SCRIPT warning for a source that ended with no blank at all,
+ * when its prose is mostly in a spaceless script: a short clause-like run can
+ * pass extraction and still never become a blank, which would otherwise leave
+ * the learner with a bare NO_USABLE_BLANKS.
+ */
+export function spacelessScriptWarning(parsed: ParsedDocument): ClozeWarning | null {
+  const block = mostlySpacelessProseBlocks(parsed)[0];
+  return block === undefined ? null : spacelessWarning(block);
+}
+
+function isBareSubjectVerb(tok: Tok): boolean {
+  const word = tok.normalized;
+  const stem = /s$/u.test(word) && !/ss$/u.test(word) ? word.slice(0, -1) : word;
+  return COMMON_CLAUSE_VERBS.has(word) || COMMON_CLAUSE_VERBS.has(stem) || BARE_SUBJECT_VERBS.has(word) || BARE_SUBJECT_VERBS.has(stem);
+}
 
 export function tokenizeNode(node: ParsedTextNode): Tok[] {
   const cached = TOKEN_CACHE.get(node);
@@ -932,17 +1019,39 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
       candidateLimitReached = true;
       return false;
     }
-    // Fail closed on spaceless CJK runs longer than a term can be: without
+    // Fail closed on spaceless runs longer than a term can be: without
     // spaces the tokenizer sees a whole clause as one token, and blanking
     // it asks the learner to reproduce the clause verbatim. Real CJK terms
     // (光合作用, 叶绿体) are a handful of characters; word-sized CJK blanks
     // would need segmentation, which is a product decision, not done here.
-    if (
-      OVERLONG_SPACELESS_CJK_RE.test(candidate.surface) &&
-      [...candidate.surface].length > MAX_SPACELESS_CJK_CHARS
-    ) {
-      candidate.ineligibleReasons = [...(candidate.ineligibleReasons ?? []), 'overlong-token'];
-      candidate.eligible = false;
+    // The pure-script regex alone misses runs whose later characters leave
+    // those scripts (Japanese `ー` is Script=Common) and the Thai/Lao/Khmer/
+    // Myanmar scripts entirely, so a run that starts in a spaceless script
+    // and is still mostly spaceless also fails closed.
+    if (candidate.surface.length > MAX_SPACELESS_CJK_CHARS) {
+      const firstChar = String.fromCodePoint(candidate.surface.codePointAt(0) ?? 0);
+      if (
+        OVERLONG_SPACELESS_CJK_RE.test(candidate.surface) ||
+        SPACELESS_SCRIPT_RE.test(firstChar)
+      ) {
+        const chars = [...candidate.surface];
+        if (chars.length > MAX_SPACELESS_CJK_CHARS) {
+          // Majority test with early exit both ways, so a long surface that
+          // merely starts in a spaceless script does not cost a full scan:
+          // once the remaining characters cannot reach a majority, stop.
+          let spacelessChars = 0;
+          let mostlySpaceless = OVERLONG_SPACELESS_CJK_RE.test(candidate.surface);
+          for (let i = 0; i < chars.length && !mostlySpaceless; i += 1) {
+            if (SPACELESS_SCRIPT_RE.test(chars[i] as string)) spacelessChars += 1;
+            if (spacelessChars * 2 > chars.length) mostlySpaceless = true;
+            else if ((spacelessChars + (chars.length - i - 1)) * 2 <= chars.length) break;
+          }
+          if (mostlySpaceless) {
+            candidate.ineligibleReasons = [...(candidate.ineligibleReasons ?? []), 'overlong-token'];
+            candidate.eligible = false;
+          }
+        }
+      }
     }
     pending.push(candidate);
     return true;
@@ -1296,6 +1405,129 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
       eligible: ineligibleReasons.length === 0,
       ineligibleReasons,
     });
+  }
+
+  // D6: a capitalised sentence-initial subject with no determiner
+  // (`Chloroplast converts ...`) fails the noun proof only because the
+  // predicate after it also reads as a compound head, and the shadowing rules
+  // then silence the word. When its block has no eligible candidate at all,
+  // that subject is still the note's one proven noun, so promote the single
+  // word. The shape is deliberately narrow: capitalised, not a modifier,
+  // generic label or function word, directly followed (whitespace only) by a
+  // verb-like token, in a declarative sentence (a terminator ends it before
+  // the next sentence starts). Fragments and verb-initial lines never qualify.
+  const eligibleBlockIds = new Set(
+    pending.filter((candidate) => candidate.eligible).map((candidate) => candidate.blockId),
+  );
+  const bareSubjectCandidate = pending.find(
+    (candidate) =>
+      !candidate.eligible &&
+      candidate.kind === 'word' &&
+      !eligibleBlockIds.has(candidate.blockId),
+  );
+  if (bareSubjectCandidate !== undefined) {
+    const tokenByRange = new Map<string, { node: ParsedTextNode; toks: Tok[]; ti: number }>();
+    for (const node of parsed.textNodes) {
+      const toks = nodeToks.get(node) ?? [];
+      toks.forEach((tok, ti) => {
+        tokenByRange.set(rangeKeyOf({ start: tok.start, end: tok.end }), { node, toks, ti });
+      });
+    }
+    for (const candidate of pending) {
+      if (candidate.eligible || candidate.kind !== 'word') continue;
+      if (eligibleBlockIds.has(candidate.blockId)) continue;
+      const reasons = candidate.ineligibleReasons ?? [];
+      if (
+        reasons.length === 0 ||
+        !reasons.every((reason) => reason === 'predicate-verb' || reason === 'phrase-shadow')
+      ) {
+        continue;
+      }
+      const hit = tokenByRange.get(rangeKeyOf(candidate.range));
+      if (hit === undefined) continue;
+      const { node, toks, ti } = hit;
+      const tok = toks[ti] as Tok;
+      if (!tok.sentenceStart || !CAPITALISED_WORD_RE.test(tok.text)) continue;
+      if (!eligibleWordTok(tok) || GENERIC_HEADING_WORDS.has(tok.normalized)) continue;
+      // The subject itself must not read as a third-person predicate: that is
+      // the verb-initial imperative shape (`Converts sunlight ...`), and a
+      // verb must never become the blank this rule promotes.
+      if (isThirdPersonLike(tok) || isModifierToken(toks, ti)) continue;
+      const next = toks[ti + 1];
+      if (next === undefined || next.cls !== 'word' || !gapIsWhitespace(node, tok, next)) continue;
+      // The following token must be a verb, not merely third-person-shaped:
+      // a plural subject head (`Spindle fibers`, `Protein kinases`) is also
+      // `-s`-shaped, and promoting its modifier half would blank a fragment.
+      // The closed common-verb set (with its `-s` stem) is the deterministic
+      // line the phrase proof already uses for the same distinction.
+      if (!isBareSubjectVerb(next)) continue;
+      // `Coffee filters remove grounds`: a second verb straight after means the
+      // first was a plural noun head, so the capitalised word is a modifier.
+      const after = toks[ti + 2];
+      if (after !== undefined && after.cls === 'word' && gapIsWhitespace(node, next, after) && isBareSubjectVerb(after)) continue;
+      // `Coffee filters clog drains very quickly`: `filters` is noun-or-verb,
+      // and the real predicate (`clog`) is on neither verb list, so the check
+      // above misses it. When the following word itself proves a base
+      // predicate with an `-s`-shaped object, the `-s` word reads as the
+      // plural subject head and the capitalised word as its modifier. One
+      // more noun signal is required: the stem ends like an agent noun
+      // (`filter`), or an adverb closes the clause. Without either, the
+      // singular-subject reading stands (`Virus infects host cells`), and a
+      // proven-style object keeps it too (`Kidney filters blood plasma`).
+      if (
+        isThirdPersonLike(next) &&
+        after !== undefined &&
+        after.cls === 'word' &&
+        gapIsWhitespace(node, next, after) &&
+        hasBarePredicateWithObject(toks, ti + 1)
+      ) {
+        let objectIndex = ti + 3;
+        while (isSupportingDeterminer(toks, objectIndex)) objectIndex += 1;
+        const object = toks[objectIndex];
+        let chainJoined = object !== undefined && object.cls === 'word';
+        for (let j = ti + 2; chainJoined && j < objectIndex; j += 1) {
+          chainJoined = gapIsWhitespace(node, toks[j] as Tok, toks[j + 1] as Tok);
+        }
+        const stem = next.normalized.endsWith('ies')
+          ? `${next.normalized.slice(0, -3)}y`
+          : next.normalized.slice(0, -1);
+        // An adverb may sit one intensifier away (`drains very quickly`).
+        const adverbTail =
+          isAdverbToken(toks[objectIndex + 1]) || isAdverbToken(toks[objectIndex + 2]);
+        if (
+          chainJoined &&
+          object !== undefined &&
+          isThirdPersonLike(object) &&
+          (/(?:er|or)$/u.test(stem) || adverbTail)
+        ) {
+          continue;
+        }
+      }
+      let sentenceEnd = node.range.end;
+      for (let j = ti + 1; j < toks.length; j += 1) {
+        // Tokens mark any dot as a boundary; `e.g.` and `Dr.` do not end this one.
+        if ((toks[j] as Tok).sentenceStart && !followsAbbreviationDot(source, (toks[j] as Tok).start)) {
+          sentenceEnd = (toks[j] as Tok).start;
+          break;
+        }
+      }
+      if (!hasSentenceTerminator(source, tok.end, sentenceEnd)) continue;
+      candidate.ineligibleReasons = [];
+      candidate.eligible = true;
+      candidate.reasons = [...(candidate.reasons ?? []), 'bare-subject-term'];
+    }
+  }
+
+  // D7: a prose block written mostly in a spaceless script yields no blank,
+  // because splitting it needs locale-dependent segmentation. Say so with a
+  // named warning (no answer text) instead of leaving NO_USABLE_BLANKS bare.
+  // Blocks that did produce an eligible candidate stay silent.
+  const eligibleBlockIdsAfterBareSubjects = new Set(
+    pending.filter((candidate) => candidate.eligible).map((candidate) => candidate.blockId),
+  );
+  for (const block of mostlySpacelessProseBlocks(parsed)) {
+    if (eligibleBlockIdsAfterBareSubjects.has(block.blockId)) continue;
+    warnings.push(spacelessWarning(block));
   }
 
   if (candidateLimitReached) {

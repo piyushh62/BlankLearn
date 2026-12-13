@@ -70,13 +70,16 @@ function storage(): StorageLike | null {
   return clientStorage;
 }
 
-/** Every BlankLearn key in this browser. */
+/** The library-epoch record (D2) shares the prefix but is not a library entry. */
+const EPOCH_KEY = 'blanklearn:epoch:v1';
+
+/** Every BlankLearn library key in this browser (the epoch record excluded). */
 export function ownKeys(store: StorageLike | null = storage()): string[] {
   if (!store) return [];
   const keys: string[] = [];
   for (let i = 0; i < store.length; i += 1) {
     const key = store.key(i);
-    if (key?.startsWith(PREFIX)) keys.push(key);
+    if (key?.startsWith(PREFIX) && key !== EPOCH_KEY) keys.push(key);
   }
   return keys.sort();
 }

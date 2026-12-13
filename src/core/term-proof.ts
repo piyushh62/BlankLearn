@@ -935,7 +935,7 @@ const NON_NOMINAL_ADVERBS = new Set(
   ),
 );
 
-function isAdverbToken(tok: TermToken | undefined): boolean {
+export function isAdverbToken(tok: TermToken | undefined): boolean {
   if (!isWord(tok)) return false;
   if (NON_NOMINAL_ADVERBS.has(tok.normalized)) return true;
   if (tok.letters < 5) return false;

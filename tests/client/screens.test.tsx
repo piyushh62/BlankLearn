@@ -126,6 +126,34 @@ describe('dashboard', () => {
     await waitFor(() => expect(location.hash).toBe(`#/set/${id}`));
   });
 
+  it('asks once for a GitHub star after three study days, and never again whichever way it is answered', async () => {
+    installFetch();
+    const id = saveSet(NOTES);
+    const studiedDaysAgo = (n: number) => ({ at: Date.now() - n * 86_400_000, mode: 'learn' as const, correct: 3, total: 4, missed: [] });
+    // Two study days: too early to ask.
+    updateStoredProgress(id, (p) => ({ ...p, attempts: [studiedDaysAgo(2), studiedDaysAgo(0)] }));
+    const first = render(<App />);
+    fireEvent.click(nav().getByRole('button', { name: 'Progress' }));
+    await screen.findByRole('region', { name: 'Dashboard' });
+    expect(screen.queryByRole('complementary', { name: 'Support BlankLearn' })).toBeNull();
+    first.unmount();
+
+    // A third day: the ask shows, links to the repository, and goes away for good once answered.
+    updateStoredProgress(id, (p) => ({ ...p, attempts: [studiedDaysAgo(5), ...p.attempts] }));
+    const second = render(<App />);
+    const ask = within(await screen.findByRole('complementary', { name: 'Support BlankLearn' }));
+    const star = ask.getByRole('link', { name: 'Star on GitHub' });
+    expect(star.getAttribute('href')).toBe('https://github.com/tverma101/BlankLearn');
+    expect(star.getAttribute('target')).toBe('_blank');
+    fireEvent.click(ask.getByRole('button', { name: "No thanks, don't ask again" }));
+    expect(screen.queryByRole('complementary', { name: 'Support BlankLearn' })).toBeNull();
+    second.unmount();
+
+    render(<App />);
+    await screen.findByRole('region', { name: 'Dashboard' });
+    expect(screen.queryByRole('complementary', { name: 'Support BlankLearn' })).toBeNull();
+  });
+
   it('opens straight from the address', async () => {
     installFetch();
     history.replaceState(null, '', '/#/dashboard');
