@@ -188,6 +188,10 @@ export function loadSession(storage: StorageLike | null = defaultStorage()): Per
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** A set's blanks as storage keeps them: id and range only. */
+const blankPlaces = (blanks: readonly BlankMetadata[] | undefined) =>
+  (blanks ?? []).map((b) => [b.blankId, b.range.start, b.range.end]);
+
 /**
  * Three-way merge of our outgoing session with what is stored now, using the
  * session this tab last saved as the base: fields we did not change take the
@@ -213,8 +217,10 @@ function mergeWithStored(
     const outgoingEntry = outgoing.answersBySet[setId];
     const answers = mergeAnswersByBlank(baseEntry?.answers, storedEntry?.answers, outgoingEntry?.answers);
     if (!Object.keys(answers).length && baseEntry && !outgoingEntry) continue;
+    // Compare only what storage keeps of a blank (id and range): the outgoing
+    // session holds full blank objects, the parsed base only those two fields.
     const blanks =
-      outgoingEntry && !sameValue(outgoingEntry.blanks, baseEntry?.blanks)
+      outgoingEntry && !sameValue(blankPlaces(outgoingEntry.blanks), blankPlaces(baseEntry?.blanks))
         ? outgoingEntry.blanks
         : (storedEntry?.blanks ?? outgoingEntry?.blanks ?? baseEntry?.blanks ?? []);
     answersBySet[setId] = { answers, blanks };
