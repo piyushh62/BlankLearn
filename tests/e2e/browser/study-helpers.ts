@@ -67,7 +67,10 @@ export async function silence(page: Page): Promise<void> {
         },
         cancel() {},
         getVoices() {
-          return [{ lang: 'en-US', name: 'Test voice', default: true, localService: true, voiceURI: 'test' }];
+          // No voices: the app stays "not loaded yet" so its speech controls
+          // show, and speakText leaves utterance.voice null. A plain-object
+          // fake voice throws when assigned to a real utterance's voice.
+          return [];
         },
         speaking: false,
         pending: false,

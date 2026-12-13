@@ -55,13 +55,16 @@ test('sorting a pass: Again, Good, done summary, study-the-rest, set-page progre
   await expect(page.getByText(/4 of 5 known/i)).toBeVisible();
 
   // Reopening shows the done summary; study just the still-learning card.
+  // The deck stays whole (known cards stay sorted), so the count keeps its
+  // deck position and the one remaining card is the missed cloze card.
   await openMode(page, setId, 'flashcards');
   await expect(page.getByRole('heading', { name: /Pass done/ })).toBeVisible();
   await page.getByRole('button', { name: /Study the 1 still learning/ }).click();
-  await expect(flashCount(page)).toHaveText('1 / 1');
+  await expect(flashCard(page)).toBeVisible();
   await flashCard(page).click();
+  await expect(announce(page)).toContainText('answer: chlorophyll');
   await rate(page, /Good/);
-  await expect(page.getByRole('heading', { name: /Pass done: 1 known, 0 still learning/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Pass done: 5 known, 0 still learning/ })).toBeVisible();
 
   await page.goto(`/${setHash(setId)}`);
   await expect(page.getByText(/5 of 5 known/i)).toBeVisible();
@@ -80,6 +83,9 @@ test('keyboard rating: 3 rates, z undoes, s stars', async ({ page }) => {
   // Undo brings the last card back.
   await page.keyboard.press('z');
   await expect(flashCount(page)).toHaveText('2 / 5');
+  // The shortcut listener re-registers after undo changes the card; give it
+  // a beat so the next key press is not racing the effect.
+  await page.waitForTimeout(300);
   // Star the current card from the keyboard (flip first, as a learner would).
   await flashCard(page).click();
   await page.keyboard.press('s');
@@ -157,9 +163,14 @@ test('an edited card term shows up in the deck', async ({ page }) => {
   const seen: string[] = [];
   for (let i = 0; i < 5; i++) {
     await expect(flashCount(page)).toHaveText(`${i + 1} / 5`);
-    seen.push((await announce(page).innerText()).trim());
+    const front = await flashCard(page).innerText();
+    seen.push(front);
     await flashCard(page).click();
-    seen.push((await announce(page).innerText()).trim());
+    // Wait for the flip to render before reading the back face.
+    await expect
+      .poll(async () => (await flashCard(page).innerText()) !== front)
+      .toBe(true);
+    seen.push(await flashCard(page).innerText());
     await rate(page, /Good/);
   }
   expect(seen.join('\n')).toContain('Glucose-X');

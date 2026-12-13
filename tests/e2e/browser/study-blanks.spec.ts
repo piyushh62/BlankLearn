@@ -49,7 +49,7 @@ test('right and wrong answers, corrections, and set-page progress', async ({ pag
   await expect(page.getByRole('heading', { name: new RegExp(`${total} of ${total} correct`) })).toBeVisible();
 
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText(new RegExp(`${total} of ${total} answered`, 'i'))).toBeVisible();
+  await expect(page.getByText(new RegExp(`last check ${total} of ${total}`, 'i'))).toBeVisible();
 });
 
 test('near-miss handling: case, a small typo, and real misses', async ({ page }) => {
@@ -119,7 +119,7 @@ test('reload keeps typed answers, marks, and set-page progress', async ({ page }
   await expect(page.getByRole('heading', { name: new RegExp(`1 of ${total} correct`) })).toBeVisible();
 
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.getByText(new RegExp(`2 of ${total} answered`, 'i'))).toBeVisible();
+  await expect(page.getByText(/last check 1 of 4/i)).toBeVisible();
 });
 
 test('code and math spans are never blanked', async ({ page }) => {
