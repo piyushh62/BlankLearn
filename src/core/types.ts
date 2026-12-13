@@ -19,7 +19,8 @@ export type WarningCode =
   | 'UNSUPPORTED_MARKDOWN_SKIPPED'
   | 'SOURCE_TOO_LARGE'
   | 'INPUT_LIMIT_REACHED'
-  | 'NO_USABLE_BLANKS';
+  | 'NO_USABLE_BLANKS'
+  | 'SPACELESS_SCRIPT';
 
 export type ClozeWarning = {
   code: WarningCode;

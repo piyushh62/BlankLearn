@@ -54,6 +54,15 @@ export function buildFactSeeds(
       )
       .map((candidate) => `${candidate.blockId}:${candidate.range.start}`),
   );
+  // A bare-subject promotion (candidates.ts D6) proves only its own
+  // single-word span: the capitalised subject with no determiner. A card
+  // range that starts there but runs past it swallowed the predicate
+  // (`Chloroplast converts`), so it must not ride on that proof.
+  const bareSubjectEnds = new Map(
+    extracted
+      .filter((candidate) => candidate.reasons.includes('bare-subject-term'))
+      .map((candidate) => [`${candidate.blockId}:${candidate.range.start}`, candidate.range.end]),
+  );
   const skippedBlocks = new Set(
     parsed.blocks
       .filter((block) => block.type === 'heading' || block.isTableHeader === true)
@@ -144,6 +153,8 @@ export function buildFactSeeds(
         candidate.range.start <= range.start && range.end <= candidate.range.end,
     );
     if (!node || skippedBlocks.has(node.blockId)) continue;
+    const bareSubjectEnd = bareSubjectEnds.get(`${node.blockId}:${range.start}`);
+    if (bareSubjectEnd !== undefined && range.end > bareSubjectEnd) continue;
     if (protectedIndex.overlaps(range.start, range.end)) continue;
     if (illustrativeIndex.overlaps(range.start, range.end)) continue;
     // Exact extractor acceptance is the strongest evidence. At Gentle the
