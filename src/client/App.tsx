@@ -563,12 +563,11 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 ) : null
               }
               onFile={(file) => void handleNotesFile(file)}
-              onMakeSet={(folderId) => {
+              onMakeSet={async (folderId) => {
                 const text = draft;
                 const setId = idForSource(recentRef.current, text);
-                void startQuiz(text, DEFAULT_DIFFICULTY, undefined, 'overview', setId).then((ok) => {
-                  if (ok && folderId) moveSets([setId], folderId);
-                });
+                const ok = await startQuiz(text, DEFAULT_DIFFICULTY, undefined, 'overview', setId);
+                if (ok && folderId) moveSets([setId], folderId);
               }}
               onSaveNote={(folderId) => {
                 newNote(folderId, draft);

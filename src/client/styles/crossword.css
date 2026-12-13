@@ -144,6 +144,7 @@
 
 @media (max-width: 760px) {
   .crossword-layout { flex-direction: column; }
+  .crossword-play-col { width: 100%; }
   .crossword-clues { width: 100%; flex-basis: auto; }
   .crossword-grid-wrap { width: 100%; }
 }

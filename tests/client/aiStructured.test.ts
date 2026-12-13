@@ -182,6 +182,17 @@ describe('structured Make replies', () => {
 });
 
 describe('length-limited replies', () => {
+  it('does not resend the prompt when reasoning exhausts the reply limit before any answer', async () => {
+    const cut = () => response([
+      data({ choices: [{ delta: { reasoning: 'Considering the requested topics' } }] }),
+      data({ choices: [{ delta: {}, finish_reason: 'length' }] }),
+      done
+    ]);
+    const result = await collect(baseRequest('openai'), [cut(), cut(), cut()]);
+    expect(String((result.error as Error).message)).toMatch(/length limit before writing an answer/);
+    expect(result.bodies).toHaveLength(1);
+  });
+
   it('continues an OpenAI-compatible length reply without repeating the schema on the continuation', async () => {
     const first = response([
       data({ choices: [{ delta: { content: '{"cards":' } }] }),

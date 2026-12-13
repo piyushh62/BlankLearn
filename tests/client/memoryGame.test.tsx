@@ -312,6 +312,28 @@ describe('Memory component', () => {
     for (const tile of tileEls()) expect(tile.getAttribute('aria-label')).toMatch(/face down/);
   });
 
+  it('does not count time away from the game towards the displayed or saved time', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const onFinish = vi.fn();
+    try {
+      render(<Memory cards={threeCards} best={50} onFinish={onFinish} random={mulberry32(17)} />);
+      startGame();
+      advance(2000);
+      visibility.mockReturnValue('hidden');
+      fireEvent(document, new Event('visibilitychange'));
+      advance(60_000);
+      visibility.mockReturnValue('visible');
+      fireEvent(document, new Event('visibilitychange'));
+      advance(1000);
+      playAllPairs();
+      expect(onFinish).toHaveBeenCalledWith(30);
+      expect(screen.getByText('3.0s')).toBeTruthy();
+      expect(screen.getByText('New best time.')).toBeTruthy();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it('names the stored best instead when the finish is slower', () => {
     const onFinish = vi.fn();
     render(<Memory cards={threeCards} best={50} onFinish={onFinish} random={mulberry32(19)} />);

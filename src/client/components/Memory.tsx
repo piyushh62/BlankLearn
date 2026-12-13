@@ -10,6 +10,8 @@ import {
   type MemoryTile
 } from '../games';
 import Md from './Md';
+import { formatTenths } from '../modes';
+import { useVisibleStopwatch } from './useVisibleInterval';
 import '../styles/memory.css';
 
 /** How long a wrong pair stays face up before it flips back. */
@@ -23,7 +25,6 @@ const columnsOf = (grid: HTMLElement): number => {
   return tracks.length || COLS;
 };
 
-const formatTenths = (tenths: number) => `${(tenths / 10).toFixed(1)}s`;
 /** Card text as an accessible name, without Markdown markers (as Arcade names its options). */
 const plainText = (text: string) => text.replace(/[*_`$]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -50,11 +51,10 @@ export default function Memory({ cards, best, onFinish, random = Math.random }: 
   const [flipped, setFlipped] = useState<string[]>([]);
   const [checking, setChecking] = useState(false);
   const [moves, setMoves] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
   const [cue, setCue] = useState('');
   const [active, setActive] = useState(0);
   const [final, setFinal] = useState<{ tenths: number; moves: number; record: boolean } | null>(null);
-  const startedAt = useRef(0);
+  const { elapsed, reset, tenths: elapsedTenths } = useVisibleStopwatch(phase === 'playing');
   const finished = useRef(false);
   const flipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tileRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -75,19 +75,13 @@ export default function Memory({ cards, best, onFinish, random = Math.random }: 
   }, []);
 
   useEffect(() => {
-    if (phase !== 'playing') return;
-    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 100)), 100);
-    return () => clearInterval(timer);
-  }, [phase]);
-
-  useEffect(() => {
     if (phase === 'playing') tileRefs.current[0]?.focus();
   }, [phase]);
 
   const finish = (movesDone: number) => {
     if (finished.current) return;
     finished.current = true;
-    const tenths = Math.floor((Date.now() - startedAt.current) / 100);
+    const tenths = elapsedTenths();
     setFinal({ tenths, moves: movesDone, record: best === null || tenths < best });
     setPhase('done');
     onFinish(tenths);
@@ -145,12 +139,11 @@ export default function Memory({ cards, best, onFinish, random = Math.random }: 
     setFlipped([]);
     setChecking(false);
     setMoves(0);
-    setElapsed(0);
     setCue('');
     setActive(0);
     setFinal(null);
     finished.current = false;
-    startedAt.current = Date.now();
+    reset();
     setPhase('playing');
   };
 

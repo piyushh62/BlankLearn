@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { GenerateResponse, GenerationInput, GradeResponse, ManualOverrides } from '../core/types';
-import { MAX_CARDS, type CardEdits } from '../core/facts';
+import { addedCardId, MAX_CARDS, type CardEdits } from '../core/facts';
 import { ApiError, fetchCards, generateCloze } from './api';
 import { addCards, fileStem, fitFreshCards, mergedEdits, notesFromCards, plainTerm, type CardPair, type SetBackup } from './cardIO';
 import { DEFAULT_DIFFICULTY } from './components/BlankLevel';
@@ -36,6 +36,42 @@ import type { AddResult } from './ai/actions';
 import type { Route } from './route';
 
 type ShowToast = ReturnType<typeof useToast>[1];
+
+/**
+ * A backup's hand edits merged over the edits already stored for its set:
+ * added cards union (by the id their text gives them), deletions union,
+ * and per-card changes take the backup's where both sides changed the
+ * same card. Edits that exist only locally survive, so restoring a backup
+ * over the set it came from never silently drops hand edits made since
+ * the backup was taken; the library preview confirms the restore first.
+ * A change to a deleted card drops out, as applying edits would drop it.
+ */
+export function mergeBackupEdits(local: CardEdits, backup: CardEdits): CardEdits | null {
+  const deleted = [...new Set([...(local.deleted ?? []), ...(backup.deleted ?? [])])];
+  if (deleted.length > MAX_CARDS) return null;
+  const deletedSet = new Set(deleted);
+  const added: CardPair[] = [];
+  const seenAdded = new Set<string>();
+  for (const pair of [...(local.added ?? []), ...(backup.added ?? [])]) {
+    const id = addedCardId(pair.term, pair.definition);
+    if (deletedSet.has(id) || seenAdded.has(id)) continue;
+    seenAdded.add(id);
+    added.push(pair);
+  }
+  if (added.length > MAX_CARDS) return null;
+  const changed: Record<string, CardPair> = {};
+  for (const [id, pair] of Object.entries(local.changed ?? {})) {
+    if (!deletedSet.has(id)) changed[id] = pair;
+  }
+  for (const [id, pair] of Object.entries(backup.changed ?? {})) {
+    if (!deletedSet.has(id)) changed[id] = pair;
+  }
+  return {
+    ...(added.length ? { added } : {}),
+    ...(Object.keys(changed).length ? { changed } : {}),
+    ...(deleted.length ? { deleted } : {})
+  };
+}
 
 /** The open set as a delete's Undo captured it, so the library can put it back through the session. */
 export type SessionSnapshot = {
@@ -376,11 +412,20 @@ export function useLibrary(deps: UseLibraryDeps) {
         setError('That backup holds more than 100 KB of notes.');
         return;
       }
-      restoreMediaAssets(backup.media);
       const setId = idForSource(recentRef.current, backup.sourceMarkdown);
+      const edits = mergeBackupEdits(loadProgress(setId).edits, backup.edits);
+      if (!edits) {
+        setErrorOperation('upload');
+        setError(`The combined card additions or deletions exceed the ${MAX_CARDS}-edit limit. The existing set is safe.`);
+        return;
+      }
+      restoreMediaAssets(backup.media);
+      // Progress merges as before; hand edits merge too, so a backup whose
+      // notes match a set already here cannot wipe edits made since it was
+      // taken (the panel confirms this restore first when they would change).
       updateStoredProgress(setId, (p) => ({
         ...(backup.progress ? mergeProgress(p, backup.progress) : p),
-        edits: backup.edits
+        edits
       }));
       setImportOpen(false);
       const opened = sessionRef.current?.startQuiz(backup.sourceMarkdown, backup.difficulty, backup.overrides, 'flashcards', setId);

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * A repeating tick that only runs while the tab is visible. Hidden tabs
@@ -36,4 +36,37 @@ export function useTickWhenVisible(active: boolean, everyMs: number, onTick: () 
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [active, everyMs]);
+}
+
+/** A round's visible time, in tenths, shared by Match and Memory. */
+export function useVisibleStopwatch(active: boolean) {
+  const segmentStartedAt = useRef<number | null>(null);
+  const bankedMs = useRef(0);
+  const [elapsed, setElapsed] = useState(0);
+  const tenths = () => {
+    const started = segmentStartedAt.current;
+    return Math.floor((bankedMs.current + (started === null ? 0 : Math.max(0, performance.now() - started))) / 100);
+  };
+  const reset = () => {
+    segmentStartedAt.current = document.visibilityState === 'hidden' ? null : performance.now();
+    bankedMs.current = 0;
+    setElapsed(0);
+  };
+  useEffect(() => {
+    if (!active) return;
+    const onVisibility = () => {
+      const started = segmentStartedAt.current;
+      if (document.visibilityState === 'hidden') {
+        if (started !== null) bankedMs.current += Math.max(0, performance.now() - started);
+        segmentStartedAt.current = null;
+      } else if (started === null) {
+        segmentStartedAt.current = performance.now();
+      }
+    };
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [active]);
+  useTickWhenVisible(active, 100, () => setElapsed(tenths()));
+  return { elapsed, reset, tenths };
 }

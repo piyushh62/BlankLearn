@@ -51,6 +51,10 @@ const MAX_LIBRARY_CHARS = 60_000_000;
 const maxCharsFor = (key: string) =>
   // Chat and Create histories grow without a library-style cap in the app
   // itself, so the generic value cap would silently drop a long history.
+  // The open session (blanklearn:v1) rides this cap too: it holds the open
+  // set plus per-set answers, so an app-exported session over the generic
+  // cap must not be dropped on restore.
+  key === 'blanklearn:v1' ||
   key === 'blanklearn:recent:v1' ||
   key === 'blanklearn:notes:v1' ||
   key === 'blanklearn:quizzes:v1' ||

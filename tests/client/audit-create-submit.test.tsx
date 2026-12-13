@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Create from '../../src/client/components/Create';
 import type { EditorSet } from '../../src/client/components/CardEditor';
@@ -94,6 +94,39 @@ afterEach(() => {
 });
 
 describe('Make submit', () => {
+  it('keeps streamed quiz removals and saves the finished explanation', async () => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const response = new Response(new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller; } }), {
+      headers: { 'content-type': 'text/event-stream' }
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    const send = (content: string) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`));
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderCreate(onSave);
+    fireEvent.click(screen.getByRole('button', { name: 'Just a quiz' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+
+    const first = { prompt: 'What powers a cell?', choices: ['ATP', 'Sand'], answer: 0, why: 'Cells use ATP.' };
+    await act(async () => {
+      send('```quiz\n' + `{"title":"Cells","questions":[${JSON.stringify(first)},` +
+        '{"prompt":"What contains DNA?","choices":["Nucleus","Ribosome"],"answer":0,"why":"The');
+    });
+    const preview = within(await screen.findByRole('region', { name: 'Quiz' }));
+    await preview.findByText('What contains DNA?');
+    fireEvent.click(preview.getByRole('button', { name: 'Remove question 1' }));
+
+    await act(async () => {
+      send(' nucleus holds the cell’s DNA."}]}\n```');
+      stream.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+      stream.close();
+    });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await act(async () => { fireEvent.click(save); });
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      quiz: [{ prompt: 'What contains DNA?', choices: ['Nucleus', 'Ribosome'], answer: 0, why: 'The nucleus holds the cell’s DNA.' }]
+    }));
+  });
+
   it('caps a giant paste into the topic box', () => {
     renderCreate(vi.fn().mockResolvedValue(undefined));
     const area = screen.getByLabelText('What are you studying?') as HTMLTextAreaElement;

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { StudyCard } from '../../core/facts';
 import { formatTenths } from '../modes';
 import Md from './Md';
+import { useVisibleStopwatch } from './useVisibleInterval';
 
 export { formatTenths };
 
@@ -62,31 +63,23 @@ export default function Match({ cards, best, onFinish, random = Math.random }: P
   const [cleared, setCleared] = useState<Set<string>>(new Set());
   const [wrong, setWrong] = useState<string[]>([]);
   const [penalty, setPenalty] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
   const [cue, setCue] = useState('');
   const [final, setFinal] = useState<{ tenths: number; record: boolean } | null>(null);
-  const startedAt = useRef(0);
+  const { elapsed, reset, tenths: elapsedTenths } = useVisibleStopwatch(phase === 'playing');
   const grid = useRef<HTMLDivElement>(null);
   const sideId = useId();
 
-  const start = useCallback(() => {
+  const start = () => {
     setTiles(deal(cards, random));
     setSelected(null);
     setCleared(new Set());
     setWrong([]);
     setPenalty(0);
-    setElapsed(0);
     setCue('');
     setFinal(null);
-    startedAt.current = Date.now();
+    reset();
     setPhase('playing');
-  }, [cards, random]);
-
-  useEffect(() => {
-    if (phase !== 'playing') return;
-    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 100)), 100);
-    return () => clearInterval(timer);
-  }, [phase]);
+  };
 
   useEffect(() => {
     if (phase === 'playing') grid.current?.querySelector<HTMLButtonElement>('button')?.focus();
@@ -117,7 +110,7 @@ export default function Match({ cards, best, onFinish, random = Math.random }: P
       setCleared(next);
       setCue(`Matched. ${pairs - next.size} left.`);
       if (next.size === pairs) {
-        const tenths = Math.floor((Date.now() - startedAt.current) / 100) + penalty;
+        const tenths = elapsedTenths() + penalty;
         const record = best === null || tenths < best;
         setFinal({ tenths, record });
         setPhase('done');

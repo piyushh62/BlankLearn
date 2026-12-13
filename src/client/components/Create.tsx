@@ -180,7 +180,7 @@ export default function Create({ sets, startSetId, startNoteId, startQuizId = nu
   const [keep, setKeep] = useState(DEFAULT_KEEP);
   const [chosenCards, setChosenCards] = useState<CardPair[]>([]);
   const [session, setSession] = useState(0);
-  const [quizState, setQuizState] = useState<{ key: string; taken: number; questions: QuizQuestion[] }>({ key: '', taken: 0, questions: [] });
+  const [quizRemovals, setQuizRemovals] = useState<{ key: string; indices: number[] }>({ key: '', indices: [] });
   const [references, setReferences] = useState<AiReference[]>([]);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -220,20 +220,12 @@ export default function Create({ sets, startSetId, startNoteId, startQuizId = nu
     [shown, streaming, partsKey]
   );
 
-  // Quiz rows being removed stay removed while the rest stream in: new
-  // questions are appended during render, so the preview never lags a tick.
+  // Keep the learner's removals while each streamed question gains its
+  // remaining fields, such as the explanation after the answer index.
   const quizKey = `${session}:${state.turns.filter((t) => t.role === 'user').length}`;
   const parsedQuestions = parsed?.quiz?.questions ?? [];
-  if (quizState.key !== quizKey) {
-    setQuizState({ key: quizKey, taken: 0, questions: [] });
-  } else if (parsedQuestions.length > quizState.taken) {
-    setQuizState({
-      key: quizKey,
-      taken: parsedQuestions.length,
-      questions: [...quizState.questions, ...parsedQuestions.slice(quizState.taken)]
-    });
-  }
-  const quizLocal = quizState.questions;
+  const removedQuestions = quizRemovals.key === quizKey ? quizRemovals.indices : [];
+  const quizLocal = parsedQuestions.filter((_, index) => !removedQuestions.includes(index));
 
   // A new finished reply starts its sections afresh; rows already edited stay theirs.
   const lastAssistantCount = useRef(-1);
@@ -819,7 +811,15 @@ export default function Create({ sets, startSetId, startNoteId, startQuizId = nu
               <QuizPreview
                 quiz={parsed?.quiz || quizLocal.length ? { title: parsed?.quiz?.title ?? 'Quiz', questions: quizLocal } : null}
                 streaming={streaming !== null}
-                onRemoveQuestion={(i) => setQuizState((qs) => ({ ...qs, questions: qs.questions.filter((_, j) => j !== i) }))}
+                onRemoveQuestion={(i) => {
+                  const question = quizLocal[i];
+                  if (!question) return;
+                  const index = parsedQuestions.indexOf(question);
+                  setQuizRemovals((previous) => ({
+                    key: quizKey,
+                    indices: previous.key === quizKey ? [...previous.indices, index] : [index]
+                  }));
+                }}
               />
             </section>
           )}

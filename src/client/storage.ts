@@ -118,7 +118,10 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
 
   const answersBySet: Record<string, StoredSetAnswers> = {};
   if (isRecord(parsed.answersBySet)) {
-    for (const [setId, entry] of Object.entries(parsed.answersBySet).slice(0, 100)) {
+    // Every set's typed answers are kept: capping at the first entries here
+    // silently dropped the newest sets' answers on reload (and on every
+    // re-save of the parsed session). Storage quota bounds the size instead.
+    for (const [setId, entry] of Object.entries(parsed.answersBySet)) {
       if (!isRecord(entry) || !isRecord(entry.answers)) continue;
       const clean: Record<string, string> = {};
       for (const [key, value] of Object.entries(entry.answers)) {

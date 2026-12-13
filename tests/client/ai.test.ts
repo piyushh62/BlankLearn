@@ -16,6 +16,7 @@ import {
   readDelta,
   redact,
   streamChat,
+  streamEvents,
   type ChatRequest
 } from '../../src/client/ai/providers';
 
@@ -250,6 +251,35 @@ describe('AI providers (bring your own key)', () => {
     expect(limited).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a provider that never starts a response without retrying the stalled request', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      }));
+      const reading = (async () => {
+        for await (const chunk of streamChat(base, undefined, stalled)) void chunk;
+      })().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await reading).toMatchObject({ message: expect.stringMatching(/hasn’t sent any new output for two minutes/) });
+      expect(stalled).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('checks the keyless Pollinations prompt limit before sending any text', async () => {
+    const fetchImpl = vi.fn(async () => sseResponse(['data: [DONE]\n\n']));
+    const req: ChatRequest = { ...base, provider: 'pollinations', apiKey: '', system: 's'.repeat(15_990) };
+    const read = async (request: ChatRequest) => {
+      for await (const chunk of streamChat(request, undefined, fetchImpl)) void chunk;
+    };
+    await expect(read({ ...req, messages: [{ role: 'user', content: 'A short question' }] })).rejects.toThrow(/too long for Pollinations/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await read(req);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('does not show a raw HTML error page to the learner', async () => {
     const html = '<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>';
     const err = await collect(base, new Response(html, { status: 502, headers: { 'content-type': 'text/html' } })).catch((e: unknown) => e);
@@ -271,14 +301,20 @@ describe('AI providers (bring your own key)', () => {
       content: [
         { type: 'thinking', thinking: 'hmm' },
         { type: 'text', text: 'Hello anthropic' },
-        { type: 'tool_use', id: 'toolu_1', name: 'list_sets', input: {} }
+        { type: 'tool_use', id: 'toolu_1', name: 'list_sets', input: { query: 'astronomy' } }
       ],
       stop_reason: 'tool_use'
     });
     const events: unknown[] = [];
     const fetchImpl = vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }));
-    for await (const event of streamChat({ ...base, provider: 'anthropic' }, undefined, fetchImpl as unknown as typeof fetch)) events.push(event);
-    expect(events).toEqual(['Hello anthropic']);
+    for await (const event of streamEvents({ ...base, provider: 'anthropic' }, undefined, fetchImpl as unknown as typeof fetch)) events.push(event);
+    expect(events).toEqual([
+      { type: 'text', text: 'Hello anthropic' },
+      { type: 'tool-call-start', id: 'toolu_1', name: 'list_sets' },
+      { type: 'tool-call-arguments', id: 'toolu_1', delta: '{"query":"astronomy"}' },
+      { type: 'tool-call-end', call: { id: 'toolu_1', name: 'list_sets', arguments: '{"query":"astronomy"}' } },
+      { type: 'finish', reason: 'tool_use' }
+    ]);
   });
 
   it('keeps a text reply whose stream ends without a finish marker, keeping what arrived', async () => {

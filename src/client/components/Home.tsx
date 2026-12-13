@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { childFolders, folderStore } from '../folders';
 import { noteStore, noteTitle } from '../notes';
 import { quizStore } from '../quizzes';
@@ -27,7 +27,7 @@ type Props = {
   status: ReactNode;
   welcome: ReactNode;
   onFile: (file: File | undefined) => void;
-  onMakeSet: (folderId: string | null) => void;
+  onMakeSet: (folderId: string | null) => Promise<void>;
   onSaveNote: (folderId: string | null) => void;
   onNewNote: () => void;
   onMakeWithAi: () => void;
@@ -70,17 +70,13 @@ export default function Home(props: Props) {
   const [folderId, setFolderId] = useState<string | null>(null);
   /** A second Create set click while the first create is still generating is ignored, not queued. */
   const makingRef = useRef(false);
-  useEffect(() => {
-    if (!props.busy) makingRef.current = false;
-  }, [props.busy]);
-  const makeSet = () => {
+  const makeSet = async () => {
     if (makingRef.current || props.busy) return;
     makingRef.current = true;
     try {
-      props.onMakeSet(folderId);
-    } catch (error) {
+      await props.onMakeSet(folderId);
+    } finally {
       makingRef.current = false;
-      throw error;
     }
   };
   const [dragging, setDragging] = useState(false);
@@ -166,7 +162,7 @@ export default function Home(props: Props) {
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || !draft.trim()) return;
             event.preventDefault();
-            makeSet();
+            void makeSet();
           }}
           placeholder={props.touch ? 'Write or paste notes…' : 'Write or paste notes, or drop a file…'}
           rows={draft ? 8 : 4}
@@ -176,7 +172,7 @@ export default function Home(props: Props) {
         <div className="home-foot">
           {draft.trim() ? (
             <>
-              <button type="button" className="btn btn-primary" onClick={makeSet} disabled={props.busy}>
+              <button type="button" className="btn btn-primary" onClick={() => void makeSet()} disabled={props.busy}>
                 Create set
               </button>
               <button type="button" className="btn btn-outline" onClick={() => props.onSaveNote(folderId)}>

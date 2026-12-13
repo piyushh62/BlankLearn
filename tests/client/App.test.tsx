@@ -216,6 +216,22 @@ describe('BlankLearn App flow', () => {
     expect(screen.getByText(/That paste was cut at 150,000 characters/)).toBeTruthy();
   });
 
+  it('can create a set after correcting a draft that exceeded the byte limit', async () => {
+    const { calls } = installFetch();
+    render(<App />);
+    const draft = screen.getByLabelText('Your notes');
+    fireEvent.change(draft, { target: { value: 'café '.repeat(20_000) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
+
+    expect(await screen.findByText(/Those notes are over 100 KB/)).toBeTruthy();
+    expect(calls.filter((call) => call.url === '/api/generate')).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText('Your notes'), { target: { value: GENERATION_INPUT.sourceMarkdown } });
+    await startFromDraft();
+    expect(await screen.findByLabelText('Blank 1')).toBeTruthy();
+    expect(calls.filter((call) => call.url === '/api/generate')).toHaveLength(1);
+  });
+
   it('runs paste → difficulty → generate → type → check → retry incorrect → perfect score', async () => {
     const { calls } = installFetch();
     const writeText = vi.fn(async (_text: string) => undefined);

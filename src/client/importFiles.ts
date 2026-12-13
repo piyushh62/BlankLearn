@@ -36,7 +36,19 @@ export type SkippedItem = { name: string; reason: string };
 export type ImportedCardGroup = { title: string; folderPath: string[]; cards: CardPair[] };
 export type ImportedNoteFile = { title: string; body: string; folderPath: string[] };
 
-type ZipLimits = { maxFileBytes?: number; maxUnpackedBytes?: number; maxEntries?: number };
+type ZipLimits = {
+  maxFileBytes?: number;
+  maxUnpackedBytes?: number;
+  maxEntries?: number;
+  /**
+   * Skip the declared unpacked-total gate in `listZipEntries`. The Markdown
+   * path sets this: attachments it never reads must not reject the notes,
+   * and the notes themselves are bounded by actually inflating each one
+   * (per-note and total actual-size caps in `parseMarkdownZip`). Anki keeps
+   * the full declared-total gate.
+   */
+  ignoreUnpackedTotal?: boolean;
+};
 
 // ── Zip ───────────────────────────────────────────────────────────────────────
 
@@ -121,8 +133,10 @@ export function listZipEntries(bytes: Uint8Array, limits: ZipLimits = {}): ZipEn
     if (compressedSize === 0xffffffff || unpackedSize === 0xffffffff) {
       throw new ImportFileError("is a zip64 file, which BlankLearn can't read");
     }
-    unpackedTotal += unpackedSize;
-    if (unpackedTotal > maxUnpacked) throw new ImportFileError('is too large once unpacked');
+    if (!limits.ignoreUnpackedTotal) {
+      unpackedTotal += unpackedSize;
+      if (unpackedTotal > maxUnpacked) throw new ImportFileError('is too large once unpacked');
+    }
     entries.push({
       name: decoder.decode(bytes.subarray(p + 46, p + 46 + nameLength)),
       method,
@@ -735,11 +749,16 @@ export async function parseMarkdownZip(
   bytes: Uint8Array,
   limits: ZipLimits = {}
 ): Promise<{ notes: ImportedNoteFile[]; skipped: SkippedItem[] }> {
-  const entries = listZipEntries(bytes, limits);
+  // The declared total is ignored here (see ZipLimits): non-Markdown
+  // attachments never inflate, and honest declared Markdown sizes past the
+  // cap must not reject every note. The actual inflated total below bounds
+  // the notes that are imported; the rest are listed as skipped.
+  const entries = listZipEntries(bytes, { ...limits, ignoreUnpackedTotal: true });
   const notes: ImportedNoteFile[] = [];
   const skipped: SkippedItem[] = [];
-  // Declared unpacked sizes can lie, so the total cap also counts actual
-  // inflated bytes; past it, remaining notes are listed as skipped.
+  const totalCap = limits.maxUnpackedBytes ?? MAX_IMPORT_UNPACKED_BYTES;
+  const totalLabel = totalCap >= 1024 * 1024 ? `${Math.round(totalCap / (1024 * 1024))} MB` : `${totalCap} bytes`;
+  const overTotalReason = `was not imported because the unpacked notes exceed ${totalLabel} in total`;
   let actualTotal = 0;
   let overTotal = false;
   for (const entry of entries) {
@@ -764,7 +783,7 @@ export async function parseMarkdownZip(
       continue;
     }
     if (overTotal) {
-      skipped.push({ name: entry.name, reason: 'was not imported because the unpacked notes exceed 20 MB in total' });
+      skipped.push({ name: entry.name, reason: overTotalReason });
       continue;
     }
     // One damaged entry (bad deflate stream, lying sizes) is listed and the
@@ -773,9 +792,9 @@ export async function parseMarkdownZip(
     try {
       const raw = await readZipEntryBytes(bytes, entry, MAX_MARKDOWN_NOTE_BYTES);
       actualTotal += raw.byteLength;
-      if (actualTotal > MAX_IMPORT_UNPACKED_BYTES) {
+      if (actualTotal > totalCap) {
         overTotal = true;
-        skipped.push({ name: entry.name, reason: 'was not imported because the unpacked notes exceed 20 MB in total' });
+        skipped.push({ name: entry.name, reason: overTotalReason });
         continue;
       }
       body = new TextDecoder()
@@ -813,7 +832,10 @@ export async function parseImportZip(
   | { kind: 'anki'; groups: ImportedCardGroup[]; skipped: SkippedItem[] }
   | { kind: 'notes'; notes: ImportedNoteFile[]; skipped: SkippedItem[] }
 > {
-  const entries = listZipEntries(bytes, limits);
+  // Routing must not reject an attachment-heavy Markdown vault on the
+  // declared total: the Markdown path bounds notes by actual inflated
+  // bytes, while the Anki path re-lists with the full declared-total cap.
+  const entries = listZipEntries(bytes, { ...limits, ignoreUnpackedTotal: true });
   if (entries.some((e) => e.name === 'collection.anki2' || e.name === 'collection.anki21')) {
     const { groups, skipped } = await parseAnkiPackage(bytes, fallbackTitle, limits);
     return { kind: 'anki', groups, skipped };

@@ -5,7 +5,7 @@ import Home from '../../src/client/components/Home';
 
 afterEach(cleanup);
 
-function renderHome(onMakeSet: () => void, busy = false) {
+function renderHome(onMakeSet: () => Promise<void>, busy = false) {
   render(
     <Home
       sets={[]}
@@ -39,7 +39,7 @@ function renderHome(onMakeSet: () => void, busy = false) {
 
 describe('Home Create set', () => {
   it('ignores a second click while the first create is still in flight', () => {
-    const onMakeSet = vi.fn();
+    const onMakeSet = vi.fn(async () => {});
     renderHome(onMakeSet);
     const button = screen.getByRole('button', { name: 'Create set' });
     fireEvent.click(button);
@@ -48,7 +48,7 @@ describe('Home Create set', () => {
   });
 
   it('does not create while a generation is already busy', () => {
-    const onMakeSet = vi.fn();
+    const onMakeSet = vi.fn(async () => {});
     renderHome(onMakeSet, true);
     fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
     expect(onMakeSet).not.toHaveBeenCalled();
