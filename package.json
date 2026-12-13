@@ -4,7 +4,7 @@
   "private": false,
   "description": "Local-first study sets from Markdown and LaTeX notes: fill-in-the-blank, flashcards, learn, tests, match and spaced review",
   "type": "module",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "concurrently -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch src/server/index.ts",
