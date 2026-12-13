@@ -9,35 +9,35 @@ test.beforeEach(async ({ page }) => {
 // full distinctive prefix (the sidebar has its own Flashcards/Review buttons).
 const MODES: Array<{ name: RegExp; route: string; marker: (page: import('@playwright/test').Page) => Promise<void> }> = [
   {
-    name: /Cloze deletion Fill in blanks/,
+    name: /^Fill in blanks Cloze deletion/,
     route: 'blanks',
     marker: async (page) => {
       await expect(page.locator('.blank-input').first()).toBeVisible();
     }
   },
   {
-    name: /Active recall Flashcards/,
+    name: /^Flashcards Active recall/,
     route: 'flashcards',
     marker: async (page) => {
       await expect(page.locator('button.flash-card')).toBeVisible();
     }
   },
   {
-    name: /Mastery learning Learn/,
+    name: /^Learn Mastery learning/,
     route: 'learn',
     marker: async (page) => {
       await expect(page.locator('#learn-prompt')).toBeVisible();
     }
   },
   {
-    name: /Retrieval practice Test/,
+    name: /^Test Retrieval practice/,
     route: 'test',
     marker: async (page) => {
       await expect(page.getByRole('heading', { name: 'Practice test' })).toBeVisible();
     }
   },
   {
-    name: /Free recall Recall/,
+    name: /^Recall Free recall/,
     route: 'recall',
     marker: async (page) => {
       await expect(page.getByRole('heading', { name: 'Read it through' })).toBeVisible();
@@ -80,7 +80,7 @@ test('a note can be picked in the hub and studied from', async ({ page }) => {
 
   await page.goto('/#/study');
   await page.getByLabel('Studying').selectOption({ index: 0 });
-  await page.getByRole('button', { name: /Active recall Flashcards/ }).click();
+  await page.getByRole('button', { name: /^Flashcards Active recall/ }).click();
   await page.waitForURL(/#\/set\/[^/]+\/flashcards$/);
   await expect(page.locator('button.flash-card')).toBeVisible();
 });
@@ -121,7 +121,7 @@ test('a quiz can be picked in the hub and studied from', async ({ page }) => {
 
   await page.goto('/#/study');
   await page.getByLabel('Studying').selectOption({ label: 'Respiration quiz' });
-  await page.getByRole('button', { name: /Active recall Flashcards/ }).click();
+  await page.getByRole('button', { name: /^Flashcards Active recall/ }).click();
   await page.waitForURL(/#\/set\/[^/]+\/flashcards$/, { timeout: 30_000 });
   await expect(page.locator('button.flash-card')).toBeVisible();
 });

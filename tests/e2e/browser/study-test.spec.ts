@@ -50,7 +50,17 @@ async function answerCorrectly(page: Page, q: PaperQuestion): Promise<void> {
     const expected = expectedForPrompt(q.prompt ?? '');
     await el.locator('[role="radio"]').filter({ hasText: expected }).first().click();
   } else if (q.type === 'true-false') {
-    const truth = definitionForTerm(q.shown ?? '').toLowerCase() === (q.prompt ?? '').trim().toLowerCase();
+    // `prompt` is the side asked; `shown` is the right answer or a distractor.
+    // The cloze sentence and definitions ask for a term; with Answer with:
+    // Definition, a term asks for its definition.
+    const prompt = q.prompt ?? '';
+    let answer: string;
+    try {
+      answer = expectedForPrompt(prompt);
+    } catch {
+      answer = definitionForTerm(prompt);
+    }
+    const truth = answer.toLowerCase() === (q.shown ?? '').trim().toLowerCase();
     await el.locator('[role="radio"]').filter({ hasText: truth ? 'True' : 'False' }).first().click();
   } else if (q.type === 'matching') {
     const prompts = q.prompts ?? [];
@@ -155,8 +165,11 @@ test('options: types filter and Answer-with choice shape the paper', async ({ pa
   const paper = await buildTest(page);
   expect(paper.questions.length).toBeGreaterThan(0);
   expect(paper.questions.every((q) => q.type === 'written')).toBe(true);
-  // Definition-answer papers ask learners to type definitions.
-  await expect(block(page, paper.questions[0]!.id).locator('.q-input')).toHaveAttribute('placeholder', /definition/);
+  // Definition-answer papers ask learners to type definitions. The cloze card
+  // can only be answered with its term, so check a term-and-definition card.
+  const pairQuestion = paper.questions.find((q) => !(q.prompt ?? '').includes('Plants use'));
+  expect(pairQuestion).toBeDefined();
+  await expect(block(page, pairQuestion!.id).locator('.q-input')).toHaveAttribute('placeholder', /definition/);
 });
 
 test('the test paper response contains no answers before grading', async ({ page }) => {

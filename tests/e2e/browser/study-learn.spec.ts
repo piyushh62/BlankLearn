@@ -2,7 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { expectNoHorizontalScroll } from './helpers';
 import { createSetViaHome, definitionForTerm, expectedForPrompt, openMode, setHash, silence } from './study-helpers';
 
-const promptText = async (page: Page) => (await page.locator('#learn-prompt').innerText()).trim();
+// Md shows the plain text, `**` and all, until its renderer loads; compare without emphasis marks.
+const promptText = async (page: Page) =>
+  (await page.locator('#learn-prompt').innerText()).replace(/\*\*|__/g, '').trim();
 const feedback = (page: Page) => page.locator('.learn-feedback').first();
 const radioGroup = (page: Page) => page.locator('[role="radiogroup"]');
 
