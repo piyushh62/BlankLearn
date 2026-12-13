@@ -282,62 +282,62 @@ export function SetCardList({
   if (cards === null || !source) return null;
   return (
     <Suspense fallback={<CardsLoading />}>
-    <SetCards
-      cards={cards}
-      starred={progress.starred}
-      mastery={progress.mastery}
-      onToggleStar={toggleStar}
-      // The cards API takes at most MAX_CARDS cards and MAX_CARDS added rows.
-      room={MAX_CARDS - Math.max(cards.length, progress.edits.added?.length ?? 0)}
-      onEdit={(card, next) => {
-        // A deleted or replaced card's picture may now be unreferenced; sweep
-        // after saving, keeping the deleted card's payloads for Undo.
-        if (!next) setUndo({ card, before: progress.edits, media: mediaAssetsForMarkdown([card.term, card.definition]) });
-        updateProgress((p) => editCardProgress(p, card, next));
-        // Only a saved set's edit reaches storage; an unsaved one still holds the card.
-        if (setId) sweepOrphanMediaSoon(mediaIdsIn([card.term, card.definition]));
-      }}
-      onAdd={(pairs) => updateProgress((p) => ({ ...p, edits: addCards(p.edits, pairs) }))}
-      onUndoDelete={
-        undo
-          ? () => {
-              restoreMediaAssets(undo.media);
-              updateProgress((p) => ({ ...p, edits: undoDelete(p.edits, undo.card, undo.before) }));
-              setUndo(null);
-            }
-          : null
-      }
-      title={title}
-      onExport={async (format) => {
-        const stem = fileStem(title);
-        const blocked = 'The browser blocked the download.';
-        if (format === 'csv') return downloadTextFile(`${stem}.csv`, toCsv(cards)) ? null : blocked;
-        if (format === 'tsv') return downloadTextFile(`${stem}.txt`, toTsv(cards)) ? null : blocked;
-        if (format === 'apkg') {
-          try {
-            const { downloadApkg } = await import('../exportApkg');
-            return (await downloadApkg(cards, { deckName: title || 'BlankLearn' })) ? null : blocked;
-          } catch {
-            return 'Could not build the Anki file. Please try again.';
-          }
+      <SetCards
+        cards={cards}
+        starred={progress.starred}
+        mastery={progress.mastery}
+        onToggleStar={toggleStar}
+        // The cards API takes at most MAX_CARDS cards and MAX_CARDS added rows.
+        room={MAX_CARDS - Math.max(cards.length, progress.edits.added?.length ?? 0)}
+        onEdit={(card, next) => {
+          // A deleted or replaced card's picture may now be unreferenced; sweep
+          // after saving, keeping the deleted card's payloads for Undo.
+          if (!next) setUndo({ card, before: progress.edits, media: mediaAssetsForMarkdown([card.term, card.definition]) });
+          updateProgress((p) => editCardProgress(p, card, next));
+          // Only a saved set's edit reaches storage; an unsaved one still holds the card.
+          if (setId) sweepOrphanMediaSoon(mediaIdsIn([card.term, card.definition]));
+        }}
+        onAdd={(pairs) => updateProgress((p) => ({ ...p, edits: addCards(p.edits, pairs) }))}
+        onUndoDelete={
+          undo
+            ? () => {
+                restoreMediaAssets(undo.media);
+                updateProgress((p) => ({ ...p, edits: undoDelete(p.edits, undo.card, undo.before) }));
+                setUndo(null);
+              }
+            : null
         }
-        const backup = buildBackup({
-          title,
-          sourceMarkdown: source.sourceMarkdown,
-          difficulty,
-          edits: progress.edits,
-          cards,
-          overrides,
-          progress,
-          examDate: exam?.examDate,
-          examCapacity: exam?.examCapacity,
-          media: mediaAssetsForMarkdown(cards.flatMap((card) => [card.term, card.definition]))
-        });
-        const tooLarge = setBackupSizeProblem(backup);
-        if (tooLarge) return tooLarge;
-        return downloadTextFile(`${stem}.blanklearn.json`, backup) ? null : blocked;
-      }}
-    />
+        title={title}
+        onExport={async (format) => {
+          const stem = fileStem(title);
+          const blocked = 'The browser blocked the download.';
+          if (format === 'csv') return downloadTextFile(`${stem}.csv`, toCsv(cards)) ? null : blocked;
+          if (format === 'tsv') return downloadTextFile(`${stem}.txt`, toTsv(cards)) ? null : blocked;
+          if (format === 'apkg') {
+            try {
+              const { downloadApkg } = await import('../exportApkg');
+              return (await downloadApkg(cards, { deckName: title || 'BlankLearn' })) ? null : blocked;
+            } catch {
+              return 'Could not build the Anki file. Please try again.';
+            }
+          }
+          const backup = buildBackup({
+            title,
+            sourceMarkdown: source.sourceMarkdown,
+            difficulty,
+            edits: progress.edits,
+            cards,
+            overrides,
+            progress,
+            examDate: exam?.examDate,
+            examCapacity: exam?.examCapacity,
+            media: mediaAssetsForMarkdown(cards.flatMap((card) => [card.term, card.definition]))
+          });
+          const tooLarge = setBackupSizeProblem(backup);
+          if (tooLarge) return tooLarge;
+          return downloadTextFile(`${stem}.blanklearn.json`, backup) ? null : blocked;
+        }}
+      />
     </Suspense>
   );
 }
@@ -548,37 +548,37 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
   if (mode === 'flashcards') {
     return (
       <Suspense fallback={<CardsLoading />}>
-      <Flashcards
-        cards={cards}
-        totalCards={study.totalCards}
-        starred={progress.starred}
-        known={progress.known}
-        learning={progress.learning}
-        onToggleStar={toggleStar}
-        onSort={sorted}
-        onRestart={(keepKnown, keepLearning) => updateProgress((p) => ({ ...p, known: keepKnown, learning: keepLearning }))}
-        onAsk={onAsk}
-        order={progress.flashcardOrder ?? null}
-        onOrderChange={(order) => updateProgress((p) => ({ ...p, flashcardOrder: order }))}
-        focus={flashFocus}
-        onClearFocus={() => setFlashFocus(null)}
-      />
+        <Flashcards
+          cards={cards}
+          totalCards={study.totalCards}
+          starred={progress.starred}
+          known={progress.known}
+          learning={progress.learning}
+          onToggleStar={toggleStar}
+          onSort={sorted}
+          onRestart={(keepKnown, keepLearning) => updateProgress((p) => ({ ...p, known: keepKnown, learning: keepLearning }))}
+          onAsk={onAsk}
+          order={progress.flashcardOrder ?? null}
+          onOrderChange={(order) => updateProgress((p) => ({ ...p, flashcardOrder: order }))}
+          focus={flashFocus}
+          onClearFocus={() => setFlashFocus(null)}
+        />
       </Suspense>
     );
   }
   if (mode === 'learn') {
     return (
       <Suspense fallback={<CardsLoading />}>
-      <Learn
-        source={source}
-        cards={cards}
-        mastery={progress.mastery}
-        review={progress.review}
-        onMastery={(mastery) => updateProgress((p) => ({ ...p, mastery }))}
-        onAnswered={answered}
-        onRoundDone={(round) => updateProgress((p) => addAttempt(p, { at: Date.now(), mode: 'learn', ...round }))}
-        onAsk={onAsk}
-      />
+        <Learn
+          source={source}
+          cards={cards}
+          mastery={progress.mastery}
+          review={progress.review}
+          onMastery={(mastery) => updateProgress((p) => ({ ...p, mastery }))}
+          onAnswered={answered}
+          onRoundDone={(round) => updateProgress((p) => addAttempt(p, { at: Date.now(), mode: 'learn', ...round }))}
+          onAsk={onAsk}
+        />
       </Suspense>
     );
   }

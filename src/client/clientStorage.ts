@@ -488,11 +488,12 @@ type TableRow = Record<string, unknown> & { id: string };
  * to three texts (the merge base, the outgoing value and the stored row),
  * so a one-entry cache evicted each before the next use and typing in a
  * large library re-parsed the whole list two to three times per keystroke.
- * A handful of entries keeps the write cycle's working set resident;
- * callers treat the rows as read-only.
+ * Four entries hold one write's texts; more would only pin old copies of a
+ * large library in memory.
+ * Callers treat the rows as read-only.
  */
 const rowsCache = new Map<string, TableRow[] | null>();
-const ROWS_CACHE_LIMIT = 6;
+const ROWS_CACHE_LIMIT = 4;
 
 /**
  * The rows in a stored list text, or null when it is not an id-keyed list.
@@ -518,7 +519,8 @@ function rowsWithIds(value: string | null): TableRow[] | null {
   } catch {
     rows = null;
   }
-  if (rowsCache.size >= ROWS_CACHE_LIMIT) rowsCache.clear();
+  // A Map keeps insertion order, and a hit re-inserts, so the first key is the oldest.
+  if (rowsCache.size >= ROWS_CACHE_LIMIT) rowsCache.delete(rowsCache.keys().next().value!);
   rowsCache.set(value, rows);
   return rows;
 }

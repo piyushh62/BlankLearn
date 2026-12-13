@@ -22,9 +22,6 @@ import { useGrading } from './useGrading';
 import { useNavigation } from './useNavigation';
 import { useAskAi } from './useAskAi';
 import { useSetExam } from './useSetExam';
-
-// The set screen (and the modes it pulls in) loads only when a set opens.
-const SetPage = lazy(() => import('./components/SetPage'));
 import Sidebar, { CrumbRow, StatusAlerts } from './components/Sidebar';
 import { COARSE_POINTER, LABELLED_FROM_PX, MOD_KEY, MAX_SOURCE_CHARS, PASTE_CUT_NOTICE, idForSource, restoredSetId, shouldUseIconRail, useApiOnline, useMediaQuery, useRailOpen, useTheme, useTodayNumber, type View } from './appShared';
 
@@ -47,6 +44,9 @@ const Assistant = lazy(() => import('./components/Assistant'));
 /** Ctrl+K's palette loads apart from the first screen, and is fetched soon after start so it opens at once. */
 const loadPalette = () => import('./components/CommandPalette');
 const CommandPalette = lazy(loadPalette);
+/** The set screen also stays out of the first download and is fetched soon after start, so the first set opens at once. */
+const loadSetPage = () => import('./components/SetPage');
+const SetPage = lazy(loadSetPage);
 const Create = lazy(() => import('./components/Create'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const LibraryPage = lazy(() => import('./components/LibraryPage'));
@@ -95,9 +95,12 @@ export default function App() {
     setSettingsState(next);
     saveSettings(next);
   }, []);
-  // Fetch the palette's code once the first screen is up, so Ctrl+K opens at once.
+  // Fetch the palette's and set screen's code once the first screen is up, so both open at once.
   useEffect(() => {
-    const timer = setTimeout(() => void loadPalette().catch(() => undefined), 1500);
+    const timer = setTimeout(() => {
+      void loadPalette().catch(() => undefined);
+      void loadSetPage().catch(() => undefined);
+    }, 1500);
     return () => clearTimeout(timer);
   }, []);
   // Another tab's settings change arrives as a storage event, like the theme's.
@@ -616,61 +619,61 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                   </section>
                 }
               >
-            <SetPage
-              mode={mode}
-              quizTitle={quizTitle}
-              modeLabel={modeLabel}
-              study={study}
-              exercise={exercise}
-              generationInput={generationInput}
-              blanks={blanks}
-              answers={answers}
-              gradeByBlankId={gradeByBlankId}
-              grade={grade}
-              retryIds={retryIds}
-              answeredCount={answeredCount}
-              isGenerating={isGenerating}
-              isGrading={isGrading}
-              editingSource={editingSource}
-              setEditingSource={setEditingSource}
-              source={source}
-              setSource={setSource}
-              words={words}
-              feedbackEdited={feedbackEdited}
-              notice={notice}
-              setNotice={setNotice}
-              regenerateOpenSet={regenerateOpenSet}
-              openSaved={openSaved}
-              openExam={openExam}
-              changeOpenExam={changeOpenExam}
-              moveSets={moveSets}
-              hasAi={hasAi}
-              askAi={askAi}
-              openCreate={openCreate}
-              openSetId={openSetId}
-              ai={settings.ai}
-              openMode={openMode}
-              openReview={openReview}
-              editingBlanks={editingBlanks}
-              setEditingBlanks={setEditingBlanks}
-              blankText={blankText}
-              setBlankText={setBlankText}
-              blankMessage={blankMessage}
-              setBlankMessage={setBlankMessage}
-              blankUndo={blankUndo}
-              blankPhrase={blankPhrase}
-              applyOverrides={applyOverrides}
-              changeLevel={changeLevel}
-              handleGrade={handleGrade}
-              handleRetryIncorrect={handleRetryIncorrect}
-              handleRetryAll={handleRetryAll}
-              handleCopyAnki={handleCopyAnki}
-              handleDownloadAnki={handleDownloadAnki}
-              exportStatus={exportStatus}
-              scoreRef={scoreRef}
-              handleAnswerChange={handleAnswerChange}
-              handleEnterNext={handleEnterNext}
-            />
+                <SetPage
+                  mode={mode}
+                  quizTitle={quizTitle}
+                  modeLabel={modeLabel}
+                  study={study}
+                  exercise={exercise}
+                  generationInput={generationInput}
+                  blanks={blanks}
+                  answers={answers}
+                  gradeByBlankId={gradeByBlankId}
+                  grade={grade}
+                  retryIds={retryIds}
+                  answeredCount={answeredCount}
+                  isGenerating={isGenerating}
+                  isGrading={isGrading}
+                  editingSource={editingSource}
+                  setEditingSource={setEditingSource}
+                  source={source}
+                  setSource={setSource}
+                  words={words}
+                  feedbackEdited={feedbackEdited}
+                  notice={notice}
+                  setNotice={setNotice}
+                  regenerateOpenSet={regenerateOpenSet}
+                  openSaved={openSaved}
+                  openExam={openExam}
+                  changeOpenExam={changeOpenExam}
+                  moveSets={moveSets}
+                  hasAi={hasAi}
+                  askAi={askAi}
+                  openCreate={openCreate}
+                  openSetId={openSetId}
+                  ai={settings.ai}
+                  openMode={openMode}
+                  openReview={openReview}
+                  editingBlanks={editingBlanks}
+                  setEditingBlanks={setEditingBlanks}
+                  blankText={blankText}
+                  setBlankText={setBlankText}
+                  blankMessage={blankMessage}
+                  setBlankMessage={setBlankMessage}
+                  blankUndo={blankUndo}
+                  blankPhrase={blankPhrase}
+                  applyOverrides={applyOverrides}
+                  changeLevel={changeLevel}
+                  handleGrade={handleGrade}
+                  handleRetryIncorrect={handleRetryIncorrect}
+                  handleRetryAll={handleRetryAll}
+                  handleCopyAnki={handleCopyAnki}
+                  handleDownloadAnki={handleDownloadAnki}
+                  exportStatus={exportStatus}
+                  scoreRef={scoreRef}
+                  handleAnswerChange={handleAnswerChange}
+                  handleEnterNext={handleEnterNext}
+                />
               </Suspense>
             </ChunkBoundary>
           )}
