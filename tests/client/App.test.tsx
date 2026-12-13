@@ -246,7 +246,7 @@ describe('BlankLearn App flow', () => {
     expect(screen.queryByText('Blank density')).toBeNull();
     // Nothing to configure before there are blanks.
     expect(screen.queryByRole('radiogroup', { name: 'Difficulty' })).toBeNull();
-    expect(screen.getByRole('navigation', { name: 'Main' }).textContent).toMatch(/^HomeLibraryAsk AIMake with AIReviewProgress$/);
+    expect(screen.getByRole('navigation', { name: 'Main' }).textContent).toMatch(/^HomeAsk AIStudyReviewStudyGamesProgressLibraryLibraryNotesFlashcardsQuizzesPresentations$/);
     // With no history there is no "pick up" list, only the sample bar.
     expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
 

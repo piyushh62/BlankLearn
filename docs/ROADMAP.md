@@ -49,6 +49,7 @@ Tracking issue: [#29](https://github.com/tverma101/BlankLearn/issues/29).
 | Audio, read aloud, spelling | Quizlet, Anki | Have |
 | Solo games (Arcade, Blocks) | Quizlet, Blooket, Gizmo | Have |
 | Streaks, goals, calendar | Quizlet, Gizmo | Have |
+| Finding every way to study, without hunting through a set page | Quizlet | Have: Study and Games hubs, a home per kind (Notes, Flashcards, Quizzes, Presentations), and the same Study strip on every set, note, quiz and presentation |
 
 ### AI
 

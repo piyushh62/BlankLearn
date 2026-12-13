@@ -1,8 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { childFolders, folderStore } from '../folders';
-import { noteStore, noteTitle } from '../notes';
-import { quizStore } from '../quizzes';
-import { deckStore } from '../decks';
+import { noteStore, noteTitle, type Note } from '../notes';
+import { quizStore, type Quiz } from '../quizzes';
+import { deckStore, type Deck } from '../decks';
+import type { StudyModeId } from '../modes';
+import { StudyChips } from './StudyStrip';
 import type { RecentQuiz } from '../recent';
 import type { IconName } from './NavIcon';
 import NavIcon from './NavIcon';
@@ -34,6 +36,13 @@ type Props = {
   onAsk: () => void;
   onImport: () => void;
   onOpenSet: (id: string) => void;
+  /** One-tap modes for the Continue card; absent leaves the card opening the item home. */
+  onOpenSetMode?: (id: string, mode: StudyModeId) => void;
+  onOpenNoteMode?: (note: Note, mode: StudyModeId) => void;
+  onOpenQuizMode?: (quiz: Quiz, mode: StudyModeId) => void;
+  onOpenDeckMode?: (deck: Deck, mode: StudyModeId) => void;
+  onGoStudy?: () => void;
+  onGoGames?: () => void;
   onOpenNote: (id: string) => void;
   onOpenQuiz: (id: string) => void;
   onOpenDeck: (id: string) => void;
@@ -119,7 +128,6 @@ export default function Home(props: Props) {
 
   const starts: Array<{ icon: IconName; color: string; label: string; hint: string; run: () => void }> = [
     { icon: 'note', color: 'c-cobalt', label: 'New note', hint: 'Write it down, keep it', run: props.onNewNote },
-    { icon: 'create', color: 'c-violet', label: 'Make with AI', hint: 'Notes, cards and a quiz', run: props.onMakeWithAi },
     { icon: 'ask', color: 'c-mint', label: 'Ask AI', hint: 'Chat about anything', run: props.onAsk },
     { icon: 'library', color: 'c-amber', label: 'Import cards', hint: 'Quizlet, Anki or a sheet', run: props.onImport }
   ];
@@ -225,6 +233,56 @@ export default function Home(props: Props) {
           </button>
         ))}
       </div>
+
+      {started &&
+        (() => {
+          const top = recent[0];
+          if (!top) return null;
+          const set = sets.find((s) => s.id === top.id);
+          const note = !set ? notes.find((n) => n.id === top.id) : undefined;
+          const quiz = !set && !note ? quizzes.find((q) => q.id === top.id) : undefined;
+          const deck = !set && !note && !quiz ? decks.find((d) => d.id === top.id) : undefined;
+          const openMode = (mode: StudyModeId) => {
+            if (set && props.onOpenSetMode) props.onOpenSetMode(set.id, mode);
+            else if (note && props.onOpenNoteMode) props.onOpenNoteMode(note, mode);
+            else if (quiz && props.onOpenQuizMode) props.onOpenQuizMode(quiz, mode);
+            else if (deck && props.onOpenDeckMode) props.onOpenDeckMode(deck, mode);
+            else top.open();
+          };
+          return (
+            <>
+              <section className="home-continue" aria-labelledby="home-continue-heading">
+                <div className="home-continue-head">
+                  <h2 id="home-continue-heading" className="home-continue-title">
+                    Continue: {top.title}
+                  </h2>
+                  <button type="button" className="btn btn-link" onClick={top.open}>
+                    Open
+                  </button>
+                </div>
+                <p className="meta">
+                  {top.meta} · {when(top.at)}
+                </p>
+                <StudyChips cards={[]} cardsUnknown scroll label={`Study ${top.title}`} onOpen={openMode} />
+              </section>
+              {(props.onGoStudy || props.onGoGames) && (
+                <div className="home-ways">
+                  <span className="home-ways-label">Ways to study</span>
+                  {props.onGoStudy && (
+                    <button type="button" className="btn btn-link" onClick={props.onGoStudy}>
+                      Study — five ways in
+                    </button>
+                  )}
+                  {props.onGoGames && (
+                    <button type="button" className="btn btn-link" onClick={props.onGoGames}>
+                      Games — nine ways to drill
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          );
+        })()}
 
       {folders.length > 0 && (
         <section className="pickup" aria-labelledby="home-folders">

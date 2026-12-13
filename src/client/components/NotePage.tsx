@@ -19,6 +19,8 @@ import { CITE_EVENT, clearPendingCitation, clearQuoteHighlight, highlightQuote, 
 import { scriptFromMarkdown } from '../ai/audioOverview';
 import { showSpeechControls, useSpeechVoices } from '../speech';
 import AudioOverviewPlayer from './AudioOverviewPlayer';
+import { StudyChips } from './StudyStrip';
+import type { StudyModeId } from '../modes';
 import '../styles/library.css';
 
 /** The share panel (and its compressor) loads only when Share link is pressed. */
@@ -34,6 +36,10 @@ export type NotePageProps = {
   onBack: () => void;
   onMakeSet: (note: Note) => void;
   onOpenSet: (id: string) => void;
+  /** Open a mode on the linked (or newly made) set; absent without the Study strip. */
+  onOpenSetMode?: (id: string, mode: StudyModeId) => void;
+  /** Make the set from this note and open a mode on it, in one tap. */
+  onOpenNoteMode?: (note: Note, mode: StudyModeId) => void;
   onAsk?: (note: Note) => void;
   onQuiz?: (note: Note) => void;
   onTutor?: (note: Note) => void;
@@ -54,7 +60,7 @@ const wordCount = (text: string): number => {
 };
 
 export default function NotePage(props: NotePageProps) {
-  const { noteId, sets, onBack, onMakeSet, onOpenSet, onAsk, onQuiz, onTutor, onMakeWithAi, onDeleted, showToast } = props;
+  const { noteId, sets, onBack, onMakeSet, onOpenSet, onOpenSetMode, onOpenNoteMode, onAsk, onQuiz, onTutor, onMakeWithAi, onDeleted, showToast } = props;
   const notes = noteStore.useAll();
   const note = notes.find((n) => n.id === noteId);
   // Local text mirrors the store while typing. It starts from the store (never
@@ -373,6 +379,23 @@ export default function NotePage(props: NotePageProps) {
           onChange={(folderId) => noteStore.change(noteId, (n) => ({ ...n, folderId }))}
         />
       </div>
+
+      {(onOpenSetMode || onOpenNoteMode) && (
+        <div className="study-strip">
+          <div className="study-strip-head">
+            <h2 className="study-strip-title">Study this note</h2>
+            <span className="meta">{linkedSet ? 'From its study set' : 'The first tap makes the set'}</span>
+          </div>
+          <StudyChips
+            cards={[]}
+            cardsUnknown
+            label="Study this note"
+            onOpen={(mode) =>
+              linkedSet && onOpenSetMode ? onOpenSetMode(linkedSet.id, mode) : onOpenNoteMode ? onOpenNoteMode(current(), mode) : onMakeSet(current())
+            }
+          />
+        </div>
+      )}
 
       {citeNotice && (
         <p className="cite-notice" role="status">

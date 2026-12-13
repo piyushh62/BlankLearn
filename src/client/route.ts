@@ -3,7 +3,13 @@
  * work, a refresh stays put, and a set's mode can be bookmarked.
  *
  *   #/                      new quiz (first screen)
- *   #/library               saved sets
+ *   #/study                 study hub: the five study modes for one item
+ *   #/games                 every game for one item
+ *   #/library               everything saved, plus folders
+ *   #/notes                 notes home
+ *   #/sets                  flashcard sets home
+ *   #/quizzes               quizzes home
+ *   #/presentations         presentations home
  *   #/review                due cards from every set
  *   #/dashboard             streak, daily goal and every set's standing
  *   #/folder/<id>           one folder of the library
@@ -41,6 +47,12 @@ export type Route =
   | { view: 'home' }
   | { view: 'notfound' }
   | { view: 'library' }
+  | { view: 'study' }
+  | { view: 'games' }
+  | { view: 'notes' }
+  | { view: 'sets' }
+  | { view: 'quizzes' }
+  | { view: 'presentations' }
   | { view: 'review' }
   | { view: 'dashboard' }
   | { view: 'create' }
@@ -63,7 +75,20 @@ export const SETTINGS_LABELS: Readonly<Record<SettingsSection, string>> = {
   about: 'About & privacy'
 };
 
-const TOP_VIEWS = ['library', 'review', 'dashboard', 'create', 'ask', 'settings'] as const;
+const TOP_VIEWS = [
+  'library',
+  'study',
+  'games',
+  'notes',
+  'sets',
+  'quizzes',
+  'presentations',
+  'review',
+  'dashboard',
+  'create',
+  'ask',
+  'settings'
+] as const;
 const SET_MODES: readonly Mode[] = SET_MODE_IDS;
 
 export function parseRoute(hash: string): Route {
@@ -101,6 +126,12 @@ export function routeHash(route: Route): string {
       // the only link it can stand for is the way out.
       return '#/';
     case 'library':
+    case 'study':
+    case 'games':
+    case 'notes':
+    case 'sets':
+    case 'quizzes':
+    case 'presentations':
     case 'review':
     case 'dashboard':
     case 'create':

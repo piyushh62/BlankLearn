@@ -7,7 +7,8 @@ import { useToast } from './components/Toast';
 import { createFolder, type Folder } from './folders';
 import { createNote, noteMarkdown, noteStore, noteTitle, type Note } from './notes';
 import { createQuiz, quizStore, type Quiz, type QuizQuestion } from './quizzes';
-import { createBlankDeck, createDeck, deckStore } from './decks';
+import { createBlankDeck, createDeck, deckStore, type Deck } from './decks';
+import { deckToCards, findSetForCards, quizToCards } from './studyNav';
 import type { MadeSaved } from './ai/create';
 import type { SlidesSpec } from './visuals/artifacts/design';
 import { clearProgress } from './studyStore';
@@ -197,18 +198,62 @@ export function useNavigation(deps: UseNavigationDeps) {
     goTo('home');
     requestAnimationFrame(() => document.getElementById('feedback-input')?.focus());
   };
-  /** Make or refresh the study set that belongs to a note, and open it. */
-  const makeSetFromNote = async (note: Note) => {
+  /** Make or refresh the study set that belongs to a note, and open it in a mode. */
+  const openNoteInMode = async (note: Note, target: Mode) => {
     const markdown = noteMarkdown(note);
+    if (!markdown.trim()) {
+      showToast({ text: 'That note is empty, so there is nothing to study from it yet.' });
+      return;
+    }
     const noteSetId = note.setId;
     const old = noteSetId ? recentRef.current.find((item) => item.id === canonicalSetId(recentRef.current, noteSetId)) : undefined;
     const same = old && old.sourceMarkdown === markdown;
     const setId = idForSource(recentRef.current, markdown, old?.id);
     // An identical set already saved elsewhere is reused where it is; only a new set goes in the note's folder.
     const isNew = !recentRef.current.some((item) => item.id === setId);
-    if (!(await startQuiz(markdown, old?.difficulty ?? DEFAULT_DIFFICULTY, same ? old?.overrides : undefined, 'overview', setId))) return;
+    if (!(await startQuiz(markdown, old?.difficulty ?? DEFAULT_DIFFICULTY, same ? old?.overrides : undefined, target, setId))) return;
     if (!old && isNew) moveSets([setId], note.folderId);
     noteStore.change(note.id, (n) => ({ ...n, setId }));
+  };
+  const makeSetFromNote = (note: Note) => openNoteInMode(note, 'overview');
+  /**
+   * Study a quiz as flashcards: reuse the card set already made from it when
+   * there is one (the same conversion the AI's create_set_from_quiz uses),
+   * otherwise make it on this first tap, then open the mode.
+   */
+  const openQuizInMode = async (quiz: Quiz, target: Mode) => {
+    const cards = quizToCards(quiz);
+    if (!cards.length) {
+      showToast({ text: 'That quiz has no questions a flashcard set can be made from.' });
+      return;
+    }
+    const existing = findSetForCards(recentRef.current, quiz.title, cards);
+    if (existing) {
+      openRoute({ view: 'set', setId: existing, mode: target });
+      return;
+    }
+    const setId = await saveCards(cards, quiz.title, quiz.folderId);
+    if (setId) openRoute({ view: 'set', setId, mode: target });
+  };
+  /**
+   * Study a presentation's slides as flashcards, making or reusing the set
+   * for its slide text. False when the slides hold nothing to study yet.
+   */
+  const openDeckInMode = async (deck: Deck, target: Mode): Promise<boolean> => {
+    const cards = deckToCards(deck);
+    if (!cards.length) {
+      showToast({ text: 'These slides have no titled text to study yet. Add a slide title and some points first.' });
+      return false;
+    }
+    const existing = findSetForCards(recentRef.current, deck.title, cards);
+    if (existing) {
+      openRoute({ view: 'set', setId: existing, mode: target });
+      return true;
+    }
+    const setId = await saveCards(cards, deck.title, deck.folderId);
+    if (!setId) return false;
+    openRoute({ view: 'set', setId, mode: target });
+    return true;
   };
   /**
    * Save what Make with AI made, in the chosen folder, and say what was saved
@@ -359,6 +404,12 @@ export function useNavigation(deps: UseNavigationDeps) {
   useEffect(() => {
     let title = 'BlankLearn';
     if (view === 'library') title = 'Library · BlankLearn';
+    else if (view === 'study') title = 'Study · BlankLearn';
+    else if (view === 'games') title = 'Games · BlankLearn';
+    else if (view === 'notes') title = 'Notes · BlankLearn';
+    else if (view === 'sets') title = 'Flashcards · BlankLearn';
+    else if (view === 'quizzes') title = 'Quizzes · BlankLearn';
+    else if (view === 'presentations') title = 'Presentations · BlankLearn';
     else if (view === 'folder') title = `${folders.find((f) => f.id === itemId)?.name ?? 'Library'} · BlankLearn`;
     else if (view === 'note') {
       const found = notes.find((n) => n.id === itemId);
@@ -381,10 +432,28 @@ export function useNavigation(deps: UseNavigationDeps) {
     open ? [
         { id: 'go-home', label: 'Home', group: 'Go to', keywords: 'new set paste notes quiz', run: () => goTo('home') },
         { id: 'go-ask', label: 'Ask AI', group: 'Go to', keywords: 'chat assistant', run: () => goTo('ask') },
-        { id: 'go-create', label: 'Make with AI', group: 'Go to', keywords: 'create generate', run: () => openCreate() },
+        { id: 'go-study', label: 'Study', group: 'Go to', keywords: 'flashcards learn test recall blanks practise', run: () => goTo('study') },
+        { id: 'go-games', label: 'Games', group: 'Go to', keywords: 'play match memory arcade blocks crossword helix', run: () => goTo('games') },
         { id: 'go-dashboard', label: 'Dashboard', group: 'Go to', keywords: 'streak goal stats', run: () => goTo('dashboard') },
         { id: 'go-library', label: 'Library', group: 'Go to', hint: recent.length ? `${recent.length} sets` : undefined, run: () => goTo('library') },
+        { id: 'go-notes', label: 'Notes', group: 'Go to', keywords: 'write saved notes', run: () => goTo('notes') },
+        { id: 'go-sets', label: 'Flashcards', group: 'Go to', keywords: 'card sets decks study sets', run: () => goTo('sets') },
+        { id: 'go-quizzes', label: 'Quizzes', group: 'Go to', keywords: 'multiple choice test questions', run: () => goTo('quizzes') },
+        { id: 'go-presentations', label: 'Presentations', group: 'Go to', keywords: 'slides deck present', run: () => goTo('presentations') },
         { id: 'go-review', label: 'Review', group: 'Go to', hint: totalDue ? `${totalDue} due` : undefined, run: openReview },
+        ...(() => {
+          const current = (openSetId ? recent.find((item) => item.id === openSetId) : undefined) ?? recent[0];
+          return current
+            ? MODES.map((m) => ({
+                id: `mode-${current.id}-${m.id}`,
+                label: m.kind === 'game' ? `Play ${m.label}` : m.id === 'blanks' ? 'Fill in blanks' : `Study with ${m.label}`,
+                group: 'Study',
+                hint: current.title,
+                keywords: `${m.label} ${m.blurb} ${current.title}`,
+                run: () => openRoute({ view: 'set', setId: current.id, mode: m.id })
+              }))
+            : [];
+        })(),
         ...folders.map((f) => ({ id: `folder-${f.id}`, label: f.name, group: 'Folders', run: () => openFolder(f.id) })),
         ...notes.map((n) => ({ id: `note-${n.id}`, label: noteTitle(n), group: 'Notes', run: () => goTo('note', n.id) })),
         ...quizzes.map((q) => ({ id: `quiz-${q.id}`, label: q.title, group: 'Quizzes', run: () => goTo('quiz', q.id) })),
@@ -441,5 +510,5 @@ export function useNavigation(deps: UseNavigationDeps) {
       ]
     : [];
 
-  return { view, setView, itemId, settingsSection, createFrom, reviewReturn, goTo, openRoute, openSettings, openCreate, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, saveMade, openReview, closeReview, openMode, replaceRoute, buildCommands };
+  return { view, setView, itemId, settingsSection, createFrom, reviewReturn, goTo, openRoute, openSettings, openCreate, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, saveMade, openReview, closeReview, openMode, replaceRoute, buildCommands };
 }

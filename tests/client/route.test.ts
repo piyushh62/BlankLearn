@@ -6,6 +6,12 @@ describe('hash routes', () => {
     const routes: Route[] = [
       { view: 'home' },
       { view: 'library' },
+      { view: 'study' },
+      { view: 'games' },
+      { view: 'notes' },
+      { view: 'sets' },
+      { view: 'quizzes' },
+      { view: 'presentations' },
       { view: 'review' },
       { view: 'set', setId: 'be613332', mode: 'overview' },
       { view: 'set', setId: 'be613332', mode: 'blanks' },

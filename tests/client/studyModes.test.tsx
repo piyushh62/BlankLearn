@@ -721,7 +721,7 @@ describe('notes with no safe blanks (#203)', () => {
     expect(saved[0].blankCount).toBe(0);
 
     fireEvent.click(screen.getByRole('button', { name: /^Back to / }));
-    fireEvent.click(screen.getByText('Flashcards'));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Study modes' })).getByText('Flashcards'));
     expect((await screen.findAllByText(/United States/)).length).toBeGreaterThan(0);
   });
 });

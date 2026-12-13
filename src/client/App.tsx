@@ -56,6 +56,9 @@ const DeckPage = lazy(() => import('./components/DeckPage'));
 const SharedPage = lazy(() => import('./components/SharedPage'));
 const Review = lazy(() => import('./components/Review'));
 const Settings = lazy(() => import('./components/Settings'));
+const StudyHub = lazy(() => import('./components/StudyHub'));
+const GamesPage = lazy(() => import('./components/GamesPage'));
+const ContentHome = lazy(() => import('./components/ContentHome'));
 
 export default function App() {
   const [initialRoute] = useState<Route>(currentRoute);
@@ -178,7 +181,7 @@ export default function App() {
     const initialSetId = initialOpen.setId;
   const quizTitle = generationInput ? titleFromMarkdown(generationInput.sourceMarkdown) : 'Current set';
   const modeLabel = labelForMode(mode);
-  const { view, setView, itemId, settingsSection, createFrom, reviewReturn, goTo, openRoute, openSettings, openCreate, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, saveMade, openReview, closeReview, openMode, replaceRoute, buildCommands } = useNavigation({ recent, recentRef, folders, notes, quizzes, mode, setMode, setEditingBlanks, openSetId, pickUpHidden, setPickUpHidden, startQuiz, moveSets, updateRecent, saveCards, showToast, setImportOpen, setAskOpen, setNotice, invalidateInFlight, setBusy, studyRef, initialRoute, initialSetId, initialHasExercise: Boolean(initialOpen.session?.exercise), paletteOpen, askOpen, totalDue, quizTitle, modeLabel, theme, toggleTheme, appearance, setAppearance });
+  const { view, setView, itemId, settingsSection, createFrom, reviewReturn, goTo, openRoute, openSettings, openCreate, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, saveMade, openReview, closeReview, openMode, replaceRoute, buildCommands } = useNavigation({ recent, recentRef, folders, notes, quizzes, mode, setMode, setEditingBlanks, openSetId, pickUpHidden, setPickUpHidden, startQuiz, moveSets, updateRecent, saveCards, showToast, setImportOpen, setAskOpen, setNotice, invalidateInFlight, setBusy, studyRef, initialRoute, initialSetId, initialHasExercise: Boolean(initialOpen.session?.exercise), paletteOpen, askOpen, totalDue, quizTitle, modeLabel, theme, toggleTheme, appearance, setAppearance });
   const reviewOpen = view === 'review';
   const hasExercise = Boolean(exercise);
   const showSet = view === 'set' && hasExercise;
@@ -335,6 +338,9 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onOpenNote={(id) => goTo('note', id)}
                 onOpenQuiz={(id) => goTo('quiz', id)}
                 onOpenDeck={(id) => goTo('deck', id)}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
                 onNewNote={(folderId) => newNote(folderId)}
                 onNewDeck={(folderId) => newDeck(folderId)}
                 onNewSet={newSet}
@@ -351,6 +357,63 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 importOpen={importOpen}
                 onImportOpen={setImportOpen}
                 showToast={showToast}
+              />
+            )}
+
+            {view === 'study' && (
+              <StudyHub
+                sets={recent}
+                openSetId={openSetId}
+                day={day}
+                totalDue={totalDue}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onGoReview={openReview}
+                onGoGames={() => goTo('games')}
+                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
+                onGoAsk={() => goTo('ask')}
+                onGoHome={() => goTo('home')}
+              />
+            )}
+
+            {view === 'games' && (
+              <GamesPage
+                sets={recent}
+                openSetId={openSetId}
+                day={day}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onGoStudy={() => goTo('study')}
+                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
+                onGoHome={() => goTo('home')}
+                onGoAsk={() => goTo('ask')}
+              />
+            )}
+
+            {(view === 'notes' || view === 'sets' || view === 'quizzes' || view === 'presentations') && (
+              <ContentHome
+                kind={view === 'notes' ? 'note' : view === 'sets' ? 'set' : view === 'quizzes' ? 'quiz' : 'deck'}
+                sets={recent}
+                day={day}
+                onOpenNote={(id) => goTo('note', id)}
+                onOpenSet={openSet}
+                onOpenQuiz={(id) => goTo('quiz', id)}
+                onOpenDeck={(id) => goTo('deck', id)}
+                onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onNewNote={() => newNote()}
+                onNewSet={newSet}
+                onImport={() => {
+                  goTo('library');
+                  setImportOpen(true);
+                }}
+                onNewDeck={() => newDeck()}
+                onGoAsk={() => goTo('ask')}
+                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
               />
             )}
 
@@ -433,6 +496,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onBack={() => openFolder(notes.find((n) => n.id === itemId)?.folderId ?? null)}
                 onMakeSet={(note) => void makeSetFromNote(note)}
                 onOpenSet={openSet}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
                 onAsk={(note) => {
                   askAi('Explain this note simply and point out what matters most.', null, { label: `Note: ${noteTitle(note)}`, text: noteMarkdown(note).slice(0, 20_000) });
                 }}
@@ -476,6 +541,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onDeleted={(deck) => openFolder(deck.folderId)}
                 onAsk={hasAi ? (text, context) => askAi(text, null, context) : undefined}
                 onMakeWithAi={(deck) => openCreate({ deckId: deck.id, folderId: deck.folderId })}
+                onStudyDeck={(deck, next) => void openDeckInMode(deck, next)}
                 showToast={showToast}
                 startEditing={startEditingDeckId === itemId}
               />
@@ -496,6 +562,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 }}
                 onAsk={hasAi ? (text, context) => askAi(text, null, context) : undefined}
                 onMakeWithAi={(quiz) => openCreate({ quizId: quiz.id, folderId: quiz.folderId })}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
                 showToast={showToast}
               />
             )}
@@ -581,6 +648,12 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 setImportOpen(true);
               }}
               onOpenSet={openSet}
+              onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+              onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+              onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+              onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
+              onGoStudy={() => goTo('study')}
+              onGoGames={() => goTo('games')}
               onOpenNote={(id) => goTo('note', id)}
               onOpenQuiz={(id) => goTo('quiz', id)}
               onOpenDeck={(id) => goTo('deck', id)}

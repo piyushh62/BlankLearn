@@ -40,7 +40,9 @@ import HoverCard, { SetPeek } from './HoverCard';
 import ImportPanel from './ImportPanel';
 import NavIcon from './NavIcon';
 import ProgressRing from './ProgressRing';
-import type { Mode } from './StudySet';
+import { MODES, MODE_COLOR, type Mode } from './StudySet';
+import type { StudyModeId } from '../modes';
+import '../styles/study.css';
 import type { ToastValue } from './Toast';
 import type { ShareableItem } from '../share';
 import '../styles/library.css';
@@ -62,6 +64,10 @@ export type LibraryPageProps = {
   onOpenNote: (id: string) => void;
   onOpenQuiz: (id: string) => void;
   onOpenDeck: (id: string) => void;
+  /** Study a note or quiz (making its set on first tap); absent hides the row's Study menu for that kind. */
+  onOpenNoteMode?: (note: Note, mode: StudyModeId) => void;
+  onOpenQuizMode?: (quiz: Quiz, mode: StudyModeId) => void;
+  onOpenDeckMode?: (deck: Deck, mode: StudyModeId) => void;
   onNewNote: (folderId: string | null) => void;
   /** Start a blank presentation; absent where the screen does not offer it. */
   onNewDeck?: (folderId: string | null) => void;
@@ -213,6 +219,7 @@ export default function LibraryPage(props: LibraryPageProps) {
   const [renameDraft, setRenameDraft] = useState('');
   const [movingFolderId, setMovingFolderId] = useState<string | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [studyFor, setStudyFor] = useState<string | null>(null);
   const [shareItem, setShareItem] = useState<Item | null>(null);
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -1278,6 +1285,82 @@ export default function LibraryPage(props: LibraryPageProps) {
                       </HoverCard>
                     ) : (
                       lead
+                    )}
+                    {(item.kind === 'set' ||
+                      (item.kind === 'note' && props.onOpenNoteMode && item.note) ||
+                      (item.kind === 'quiz' && props.onOpenQuizMode && item.quiz) ||
+                      (item.kind === 'deck' && props.onOpenDeckMode && item.deck)) && (
+                      <span className="lib-row-study">
+                        <button
+                          type="button"
+                          className="btn btn-link lib-row-study-btn"
+                          aria-haspopup="menu"
+                          aria-expanded={studyFor === key}
+                          aria-label={`Study ${item.title}`}
+                          onClick={() => {
+                            const opening = studyFor !== key;
+                            setStudyFor((at) => (at === key ? null : key));
+                            if (opening) {
+                              requestAnimationFrame(() => document.getElementById(`study-${key}`)?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
+                            }
+                          }}
+                        >
+                          Study ▾
+                        </button>
+                        {studyFor === key && (
+                          <span
+                            id={`study-${key}`}
+                            className="lib-study-menu"
+                            role="menu"
+                            aria-label={`Study ${item.title}`}
+                            onKeyDown={(event) =>
+                              menuKeys(event, () => setStudyFor(null), () =>
+                                event.currentTarget.closest('li')?.querySelector<HTMLElement>('.lib-row-study-btn')?.focus()
+                              )
+                            }
+                            onBlur={(event) => {
+                              const target = event.relatedTarget as Node | null;
+                              const trigger = event.currentTarget.closest('li')?.querySelector('.lib-row-study-btn');
+                              if (target === trigger) return;
+                              if (!event.currentTarget.contains(target)) setStudyFor(null);
+                            }}
+                          >
+                            {item.kind === 'quiz' && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                className="lib-menu-item"
+                                onClick={() => {
+                                  setStudyFor(null);
+                                  props.onOpenQuiz(item.id);
+                                }}
+                              >
+                                Take quiz
+                              </button>
+                            )}
+                            {MODES.map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                role="menuitem"
+                                tabIndex={-1}
+                                className={`lib-menu-item ${MODE_COLOR[m.id]}`}
+                                onClick={() => {
+                                  setStudyFor(null);
+                                  if (item.kind === 'set') props.onOpenMode(item.id, m.id);
+                                  else if (item.kind === 'note' && item.note) props.onOpenNoteMode?.(item.note, m.id);
+                                  else if (item.kind === 'quiz' && item.quiz) props.onOpenQuizMode?.(item.quiz, m.id);
+                                  else if (item.kind === 'deck' && item.deck) props.onOpenDeckMode?.(item.deck, m.id);
+                                }}
+                              >
+                                <NavIcon name={m.id} />
+                                <span>{m.label}</span>
+                              </button>
+                            ))}
+                          </span>
+                        )}
+                      </span>
                     )}
                     <button
                       type="button"
