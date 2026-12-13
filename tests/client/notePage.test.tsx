@@ -241,19 +241,19 @@ describe('note page', () => {
     expect(screen.queryByRole('button', { name: 'Open study set' })).toBeNull();
   });
 
-  it('shows Ask AI and Make with AI only when wired', () => {
+  it('shows Ask AI ways to make more only when wired', () => {
     const note = createNote({ title: 'Cells', body: 'x' });
     const onAsk = vi.fn();
-    const onMakeWithAi = vi.fn();
-    setup(note.id, { onAsk, onMakeWithAi });
+    const onAskMake = vi.fn();
+    setup(note.id, { onAsk, onAskMake });
     fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Make with AI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make more with Ask AI' }));
     expect(onAsk).toHaveBeenCalledWith(expect.objectContaining({ id: note.id }));
-    expect(onMakeWithAi).toHaveBeenCalledWith(expect.objectContaining({ id: note.id }));
+    expect(onAskMake).toHaveBeenCalledWith(expect.objectContaining({ id: note.id }));
     cleanup();
     setup(note.id);
     expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Make with AI' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Make more with Ask AI' })).toBeNull();
   });
 
   it('exports a Markdown file', () => {

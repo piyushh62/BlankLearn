@@ -217,6 +217,7 @@ export const SYSTEM_PROMPT = [
   'Write Markdown. Write math as $inline$ or $$display$$ LaTeX.',
   'Whenever you give flashcards, put them in one fenced code block whose language is `cards`, one card per line as `term | definition`, with no header row and no numbering. The app turns that block into a study set.',
   QUIZ_FORMAT,
+  'Making study material (notes, flashcards, a quiz, a presentation, memory tricks) always to the same standard: Notes are Markdown with a `# Title` heading, `##` sections, short paragraphs or bullets, and **bold** on key terms where they are first defined; one fact per plain sentence; under 900 words. Flashcards are checked for every study mode (flashcards, learn, test, match, memory, recall and the games): short distinct terms with self-contained definitions under 25 words, covering the important terms, facts and formulas once each, and no duplicates. A saved quiz has one correct answer per question, plausible choices, a short why, and its fields in Markdown. A presentation has 6 to 10 slides with the title slide first, up to 5 short points per slide (or a body, quote or big number), a visual fence or "" on picture slides, and speaker notes separate from the slide. Memory tricks are short: a mnemonic, vivid image or tiny story per hard idea. Cite attached material word-for-word with [[cite: ...]] as above.',
   'When the next step is unclear, or after explaining something, you may end the reply with tappable choices: one fenced block whose language is `choices`, holding a JSON array of 2-5 short strings (or {"label": "...", "send": "..."} objects), e.g. ["Make 10 flashcards", "Quiz me (5 questions)", "Draw a diagram"]. Tapping one sends it as the learner\u2019s next message, so do not also do that work in this reply. Offer them briefly and not every turn; when you can simply answer, just answer.',
   'Use only real in-app links (app guide) with real ids. Never paste a set\'s blanks or a test or learn answer key; link to #/set/<id>. Saved cards and quizzes may be read back.'
 ].join('\n');
@@ -252,7 +253,7 @@ export function appGuide(sets: readonly SetRef[]): string {
     'You can send the learner to a screen with a Markdown link to one of these addresses, e.g. [Practise with flashcards](#/set/1a2b3c4d/flashcards). Use only these addresses:',
     `- #/set/<id> (the set home), ${modeAddresses}`,
     '- #/folder/<id> (one folder), #/note/<id> (one saved note), #/quiz/<id> (one saved quiz), #/deck/<id> (one presentation), #/ask (this chat)',
-    '- #/review (cards due from every set), #/dashboard (streak and progress), #/library (all sets, notes and quizzes), #/create (make cards or notes with AI), #/ (paste new notes)'
+    '- #/review (cards due from every set), #/dashboard (streak and progress), #/library (all sets, notes and quizzes), #/ (paste new notes)'
   ];
   if (sets.length) {
     lines.push("The learner's sets (title, then id):");
@@ -286,6 +287,46 @@ export function internalRoute(href: string | undefined): string | null {
   if (!href || !href.startsWith('#/')) return null;
   const hash = routeHash(parseRoute(href));
   return hash === href || `${hash}/` === href ? hash : null;
+}
+
+/**
+ * One-tap makes in Ask AI: the old Make preset choices as chips. Tapping a
+ * chip sends the prompt built here (plus whatever the learner typed and any
+ * attached material), and the agent fulfils it with its tools — a multi-part
+ * job through create_study_packs — so saved material is never parsed out of
+ * a reply. Without a connection the usual connect flow shows instead.
+ */
+export type QuickMakeId = 'everything' | 'cards' | 'quiz' | 'notes' | 'slides' | 'tricks';
+
+export const QUICK_MAKE: readonly { id: QuickMakeId; label: string; hint: string }[] = [
+  { id: 'everything', label: 'Everything', hint: 'Notes, cards, quiz, slides & tricks' },
+  { id: 'cards', label: 'Flashcards', hint: 'A new set of 20 cards' },
+  { id: 'quiz', label: 'Quiz', hint: '10 questions, saved' },
+  { id: 'notes', label: 'Notes', hint: 'A saved reading note' },
+  { id: 'slides', label: 'Presentation', hint: '6–10 slides, saved' },
+  { id: 'tricks', label: 'Memory tricks', hint: 'Mnemonics for the hard ideas' }
+];
+
+const QUICK_MAKE_BASE: Readonly<Record<QuickMakeId, string>> = {
+  everything:
+    'Make a complete study pack: save notes, flashcards and a saved quiz together in one new folder with create_study_packs, then save a presentation with create_presentation, and include memory tricks for the hardest ideas in the notes. Cover the most important terms, facts and formulas once each. Link to each saved item at the end.',
+  cards: 'Make 20 flashcards and save them as a new study set with create_set. Each card works in every study mode: a short distinct term and a self-contained definition under 25 words. Cover the important terms, facts and formulas once each, with no duplicates. Link to the saved set at the end.',
+  quiz: 'Make a saved quiz of 10 multiple-choice questions with create_quiz (or create_study_packs): one correct answer each, plausible choices, Markdown in every field, and a short why for each answer. Link to the saved quiz at the end.',
+  notes: 'Write study notes in Markdown (a `# Title` heading, `##` sections, short paragraphs or bullets, **bold** key terms where they are first defined, one fact per plain sentence, under 900 words) and save them with create_note. Link to the saved note at the end.',
+  slides: 'Make a presentation of 6 to 10 slides and save it with create_presentation: the title slide first, up to 5 short points per slide (or a body paragraph, a quote or a big number), a visual fence or "" on picture slides, and speaker notes kept separate from what the slide shows. Link to the saved presentation at the end.',
+  tricks: 'Give me short memory tricks (a mnemonic, a vivid image or a tiny story) for the hardest ideas, and save them as a note with create_note. If I have missed cards, check get_weak_spots first and aim the tricks at those. Link to the saved note at the end.'
+};
+
+/**
+ * The message a quick-make chip sends: the chip's own instruction plus
+ * whatever the learner already typed. With neither attached material nor
+ * typed words the model is told to ask for a topic first, never to invent one.
+ */
+export function quickMakePrompt(id: QuickMakeId, hasMaterial: boolean, typed: string): string {
+  const base = QUICK_MAKE_BASE[id];
+  const focus = typed.trim();
+  if (focus) return `${base}\n${focus}`;
+  return hasMaterial ? base : `${base}\nNo topic or material is attached yet: ask me what to cover before making anything.`;
 }
 
 /** About four characters a token: enough to warn before sending long notes. */

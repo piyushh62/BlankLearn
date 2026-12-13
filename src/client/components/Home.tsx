@@ -32,7 +32,6 @@ type Props = {
   onMakeSet: (folderId: string | null) => Promise<void>;
   onSaveNote: (folderId: string | null) => void;
   onNewNote: () => void;
-  onMakeWithAi: () => void;
   onAsk: () => void;
   onImport: () => void;
   onOpenSet: (id: string) => void;

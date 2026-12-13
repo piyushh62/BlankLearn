@@ -130,7 +130,6 @@ describe('asking AI from a study screen', () => {
       onAiChange: () => {},
       onManage: () => {},
       onPrivacy: () => {},
-      onCreate: () => {},
       onCreateSet: () => {},
       onAddCards: () => {},
       onClose: () => {}

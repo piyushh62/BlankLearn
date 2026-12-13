@@ -358,3 +358,12 @@
 .rubric-mark-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .rubric-verdict { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; }
 .rubric-evidence { color: var(--fg-2); font-style: italic; }
+
+/* Quick-make chips: one-tap makes in an empty chat, after a make-from-this
+   request, and in the dock's empty state. */
+.as-quickmake { display: flex; flex-direction: column; gap: 8px; }
+.as-quickmake-title { margin: 0; font-weight: 600; font-size: 13px; }
+.as-quickmake-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.as-quickmake-chip { flex: 0 1 auto; }
+.as-makebar { display: flex; align-items: flex-start; gap: 8px; padding: 8px 4px 0; }
+.as-makebar .as-quickmake { flex: 1; min-width: 0; }

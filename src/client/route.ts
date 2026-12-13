@@ -19,9 +19,10 @@
  *   #/shared/<payload>      a set, note, quiz or presentation carried in the
  *                           link itself (see share.ts); the address is left
  *                           as typed, like "Page not found"
- *   #/ask                   Ask AI, as a full page
- *   #/create                make notes, cards and quizzes with the learner's own AI
- *                           (#/chat, its old address, lands here too)
+ *   #/ask                   Ask AI, as a full page (it also makes material:
+ *                           one-tap quick-make choices start a study pack)
+ *                           #/create (any #/create... variant) and #/chat,
+ *                           old addresses, land here too
  *   #/settings              general: theme and menu style
  *   #/settings/<section>    study, data, ai or about (#/settings/privacy, an
  *                           older address, lands on about; unknown sections on general)
@@ -55,7 +56,6 @@ export type Route =
   | { view: 'presentations' }
   | { view: 'review' }
   | { view: 'dashboard' }
-  | { view: 'create' }
   | { view: 'ask' }
   | { view: 'folder'; folderId: string }
   | { view: 'note'; noteId: string }
@@ -85,7 +85,6 @@ const TOP_VIEWS = [
   'presentations',
   'review',
   'dashboard',
-  'create',
   'ask',
   'settings'
 ] as const;
@@ -95,7 +94,9 @@ export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const top = TOP_VIEWS.find((v) => v === parts[0]);
   if (top && parts.length === 1) return { view: top };
-  if (parts[0] === 'chat' && parts.length === 1) return { view: 'create' };
+  // Old addresses: #/chat and every #/create... variant are Ask AI now.
+  if (parts[0] === 'chat' && parts.length === 1) return { view: 'ask' };
+  if (parts[0] === 'create') return { view: 'ask' };
   if (parts[0] === 'settings' && parts.length === 2) {
     const section = parts[1] === 'privacy' ? 'about' : SETTINGS_SECTIONS.find((s) => s === parts[1]);
     return { view: 'settings', section: section ?? 'general' };
@@ -134,7 +135,6 @@ export function routeHash(route: Route): string {
     case 'presentations':
     case 'review':
     case 'dashboard':
-    case 'create':
     case 'ask':
       return `#/${route.view}`;
     case 'folder':

@@ -24,7 +24,6 @@ function props(over: Record<string, unknown> = {}) {
     onAiChange: () => {},
     onManage: () => {},
     onPrivacy: () => {},
-    onCreate: () => {},
     onCreateSet: () => {},
     onAddCards: () => {},
     onClose: () => {},

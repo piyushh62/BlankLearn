@@ -6,11 +6,9 @@ import { MODES, type Mode, type StudySetState } from './components/StudySet';
 import { useToast } from './components/Toast';
 import { createFolder, type Folder } from './folders';
 import { createNote, noteMarkdown, noteStore, noteTitle, type Note } from './notes';
-import { createQuiz, quizStore, type Quiz, type QuizQuestion } from './quizzes';
-import { createBlankDeck, createDeck, deckStore, type Deck } from './decks';
+import { type Quiz } from './quizzes';
+import { createBlankDeck, deckStore, type Deck } from './decks';
 import { deckToCards, findSetForCards, quizToCards } from './studyNav';
-import type { MadeSaved } from './ai/create';
-import type { SlidesSpec } from './visuals/artifacts/design';
 import { clearProgress } from './studyStore';
 import { canonicalSetId, type RecentQuiz } from './recent';
 import { currentRoute, routeHash, SETTINGS_LABELS, SETTINGS_SECTIONS, type Route, type SettingsSection } from './route';
@@ -77,8 +75,6 @@ export function useNavigation(deps: UseNavigationDeps) {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(
     initialRoute.view === 'settings' ? (initialRoute.section ?? 'general') : 'general'
   );
-  /** What Make with AI starts from, when opened from a set, note, quiz, presentation or folder. */
-  const [createFrom, setCreateFrom] = useState<{ setId?: string | null; noteId?: string; quizId?: string; deckId?: string; folderId?: string | null }>({});
   /** Where review's exit goes: the screen it was opened from. */
   const [reviewReturn, setReviewReturn] = useState<View>('home');
   const goTo = useCallback(
@@ -134,10 +130,10 @@ export function useNavigation(deps: UseNavigationDeps) {
     if (route.view !== 'set') {
       if (route.view === 'settings') setSettingsSection(route.section ?? 'general');
       goTo(route.view, routeItem(route));
-      // Settings sections and the old '#/chat' spelling are rewritten in place:
+      // Settings sections and the old '#/chat' and '#/create' spellings are rewritten in place:
       // the route-sync effect would otherwise push the canonical address on top,
       // and Back would land on the old entry again and again.
-      if (route.view === 'settings' || route.view === 'create') canonicalize(routeHash(route));
+      if (route.view === 'settings' || route.view === 'ask') canonicalize(routeHash(route));
       return;
     }
     const routeSetId = canonicalSetId(recentRef.current, route.setId);
@@ -170,11 +166,6 @@ export function useNavigation(deps: UseNavigationDeps) {
   const openSettings = (section: SettingsSection) => {
     setSettingsSection(section);
     goTo('settings');
-  };
-  const openCreate = (from: typeof createFrom = {}) => {
-    setCreateFrom(from);
-    setAskOpen(false);
-    goTo('create');
   };
   const openSet = (id: string) => (id === openSetId ? goTo('set') : openRoute({ view: 'set', setId: id, mode: 'overview' }));
   const openFolder = (id: string | null) => goTo(id ? 'folder' : 'library', id);
@@ -254,67 +245,6 @@ export function useNavigation(deps: UseNavigationDeps) {
     if (!setId) return false;
     openRoute({ view: 'set', setId, mode: target });
     return true;
-  };
-  /**
-   * Save what Make with AI made, in the chosen folder, and say what was saved
-   * (the Make screen links to each item and to every study mode for the set).
-   * The caller stays on screen; Undo takes the new items back out, but only
-   * while they are still exactly as saved, and a set that already existed
-   * keeps the cards this save added to it.
-   */
-  const saveMade = async (made: {
-    title: string;
-    folderId: string | null;
-    notes?: string;
-    cards?: CardPair[];
-    quiz?: QuizQuestion[];
-    transcript?: string;
-    slides?: SlidesSpec;
-  }): Promise<MadeSaved | null> => {
-    const { title, folderId } = made;
-    const setsBefore = new Set(recentRef.current.map((row) => row.id));
-    const setId = made.cards?.length ? await saveCards(made.cards, title, folderId) : null;
-    // saveCards already said why on screen; failing here keeps the result open to try again.
-    if (made.cards?.length && !setId) throw new Error('The flashcards could not be saved.');
-    const note = made.notes?.trim() ? createNote({ title, body: made.notes, folderId }) : null;
-    // An audio/video transcript saves as its own editable note, never folded into the study notes.
-    const transcriptNote = made.transcript?.trim() ? createNote({ title: `${title} — transcript`, body: made.transcript, folderId }) : null;
-    const quiz = made.quiz?.length ? createQuiz({ title, questions: made.quiz, folderId }) : null;
-    const deck = made.slides ? createDeck({ spec: { ...made.slides, title: title || made.slides.title }, folderId }) : null;
-    const saved = [note && 'notes', transcriptNote && 'transcript', setId && 'flashcards', quiz && 'quiz', deck && 'presentation'].filter(Boolean);
-    if (!saved.length) return null;
-    const setWasNew = Boolean(setId && !setsBefore.has(setId));
-    let undone = false;
-    const undo = (): boolean => {
-      if (undone) return false;
-      undone = true;
-      let removed = false;
-      if (note && noteStore.get(note.id)?.updatedAt === note.updatedAt) {
-        noteStore.remove(note.id);
-        removed = true;
-      }
-      if (transcriptNote && noteStore.get(transcriptNote.id)?.updatedAt === transcriptNote.updatedAt) {
-        noteStore.remove(transcriptNote.id);
-        removed = true;
-      }
-      if (quiz && quizStore.get(quiz.id)?.updatedAt === quiz.updatedAt) {
-        quizStore.remove(quiz.id);
-        removed = true;
-      }
-      if (deck && deckStore.get(deck.id)?.updatedAt === deck.updatedAt) {
-        deckStore.remove(deck.id);
-        removed = true;
-      }
-      if (setId && setWasNew) {
-        updateRecent((list) => list.filter((row) => row.id !== setId));
-        clearProgress(setId);
-        removed = true;
-      }
-      return removed;
-    };
-    const folder = folders.find((f) => f.id === folderId)?.name ?? 'your library';
-    showToast({ text: `Saved ${saved.join(', ').replace(/, ([^,]*)$/, ' and $1')} to ${folder}.`, undo });
-    return { noteId: note?.id ?? null, transcriptNoteId: transcriptNote?.id ?? null, setId, quizId: quiz?.id ?? null, deckId: deck?.id ?? null, undo };
   };
   // What Ask AI's tools may read and write (AI-5, AI-6): the same data and paths the screens use.
   // Opening something again brings it back to Recent after Clear history, whichever way it was opened.
@@ -423,7 +353,6 @@ export function useNavigation(deps: UseNavigationDeps) {
     else if (view === 'shared') title = 'Shared link · BlankLearn';
     else if (view === 'dashboard') title = 'Dashboard · BlankLearn';
     else if (view === 'ask') title = 'Ask AI · BlankLearn';
-    else if (view === 'create') title = 'Make with AI · BlankLearn';
     else if (view === 'settings') title = `${settingsSection === 'general' ? 'Settings' : SETTINGS_LABELS[settingsSection]} · BlankLearn`;
     document.title = title;
   }, [view, itemId, folders, notes, quizzes, openSetId, quizTitle, mode, modeLabel, settingsSection]);
@@ -510,5 +439,5 @@ export function useNavigation(deps: UseNavigationDeps) {
       ]
     : [];
 
-  return { view, setView, itemId, settingsSection, createFrom, reviewReturn, goTo, openRoute, openSettings, openCreate, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, saveMade, openReview, closeReview, openMode, replaceRoute, buildCommands };
+  return { view, setView, itemId, settingsSection, reviewReturn, goTo, openRoute, openSettings, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, openReview, closeReview, openMode, replaceRoute, buildCommands };
 }

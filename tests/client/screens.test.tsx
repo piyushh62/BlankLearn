@@ -9,7 +9,7 @@ import { buildFullBackup } from '../../src/client/backup';
 import { forgetAllKeys, getApiKey, setApiKey } from '../../src/client/ai/keyStore';
 import { dayOf } from '../../src/client/activity';
 import { loadRecent, recentIdFor, saveRecent, titleFromMarkdown, upsertRecent } from '../../src/client/recent';
-import { noteStore } from '../../src/client/notes';
+import { createNote, noteStore } from '../../src/client/notes';
 import { quizStore } from '../../src/client/quizzes';
 import { SAMPLE_MARKDOWN } from '../../src/client/sample';
 import { loadProgress, updateStoredProgress } from '../../src/client/studyStore';
@@ -986,116 +986,67 @@ function keyNowhereButMemory(calls: Array<{ url: string; init?: RequestInit }>) 
   for (const c of calls.filter((c) => c.url.startsWith('/api/'))) expect(JSON.stringify(c.init ?? {})).not.toContain(KEY);
 }
 
-describe('Make with AI (bring your own key)', () => {
+describe('Ask AI makes (quick-make, replacing Make with AI)', () => {
+  it('the old #/create address lands on Ask AI, rewritten in place', async () => {
+    installFetch();
+    history.replaceState(null, '', '/#/create');
+    render(<App />);
+    await waitFor(() => expect(location.hash).toBe('#/ask'));
+    await connectOpenAi();
+    expect(await screen.findByRole('heading', { name: 'What are you studying?' })).toBeTruthy();
+    expect(document.title).toBe('Ask AI · BlankLearn');
+    expect(nav().queryByRole('button', { name: 'Make with AI' })).toBeNull();
+  });
+
   it('renders the key field without nesting forms, and Enter in it saves only the key (#114)', async () => {
     const calls = installFetch();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    history.replaceState(null, '', '/#/create');
+    history.replaceState(null, '', '/#/ask');
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'OpenAI' }));
-    fireEvent.change(screen.getByLabelText('What are you studying?'), { target: { value: 'the Krebs cycle' } });
     const key = screen.getByLabelText('OpenAI API key');
-    expect(document.querySelector('form form')).toBeNull();
+    expect(document.querySelector('.as-connect form form')).toBeNull();
     fireEvent.change(key, { target: { value: KEY } });
     fireEvent.keyDown(key, { key: 'Enter' });
-    // The key is in tab memory, so Create is ready and no longer asks for it.
+    // The key is in tab memory, so the picker is ready and no longer asks for it.
     expect(screen.queryByLabelText('OpenAI API key')).toBeNull();
-    // Saving the key sent nothing: the Create form did not submit.
-    expect(calls.filter((c) => !c.url.startsWith('/api/'))).toHaveLength(0);
+    // Saving the key sent nothing to a provider chat endpoint.
+    expect(calls.filter((c) => c.url.startsWith('https://api.openai.com/v1/chat'))).toHaveLength(0);
     expect(errors.mock.calls.flat().join(' ')).not.toMatch(/cannot be a descendant of <form>/);
     errors.mockRestore();
     keyNowhereButMemory(calls);
   });
 
-  it('makes notes, cards and a quiz from one request and saves them together', async () => {
+  it('a quick-make chip makes flashcards from the typed topic and the reply card saves them', async () => {
     const calls = installFetch();
-    history.replaceState(null, '', '/#/create');
+    history.replaceState(null, '', '/#/ask');
     render(<App />);
     await connectOpenAi();
-    fireEvent.change(screen.getByLabelText('What are you studying?'), { target: { value: 'cell transport' } });
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'cell transport' } });
     aiReply =
-      '# Cell transport\n\n**Osmosis** is water crossing a membrane.\n\n```cards\nOsmosis | water crossing a membrane\nDiffusion | spreading from high to low concentration\n```\n\n```quiz\n{"title": "Transport", "questions": [{"prompt": "What crosses in osmosis?", "choices": ["Water", "Salt"], "answer": 0, "why": "Only water crosses."}]}\n```';
-    fireEvent.click(screen.getByRole('button', { name: 'Make' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }, { timeout: 5000 }));
-    await waitFor(() => expect(quizStore.all()).toHaveLength(1));
-    expect(noteStore.all()[0]?.body).toContain('**Osmosis** is water');
+      'Here are your cards.\n\n```cards\nOsmosis | water crossing a membrane\nDiffusion | spreading from high to low concentration\n```';
+    fireEvent.click(within(screen.getByRole('group', { name: 'Make something' })).getByRole('button', { name: 'Flashcards' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save to a set' }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save 2 cards & study' }));
     await waitFor(() => expect(loadRecent()).toHaveLength(1));
-    expect(calls.filter((c) => c.url.startsWith('https://api.openai.com/v1/chat'))).toHaveLength(1);
-    // The learner stays on the result, with a link to everything that was saved.
-    await waitFor(() => expect(location.hash).toBe('#/create'));
-    expect(screen.getByRole('link', { name: 'Open notes' }).getAttribute('href')).toMatch(/^#\/note\//);
-    expect(screen.getByRole('link', { name: 'Open flashcards' }).getAttribute('href')).toMatch(/^#\/set\//);
-    expect(screen.getByRole('link', { name: 'Open quiz' }).getAttribute('href')).toMatch(/^#\/quiz\//);
-    expect(screen.getByRole('link', { name: 'Fill in blanks' }).getAttribute('href')).toMatch(/^#\/set\/[a-z0-9]+\/blanks$/);
+    const sent = JSON.parse(String(calls.find((c) => c.url === 'https://api.openai.com/v1/chat/completions')?.init?.body));
+    const lastUser = [...sent.messages].reverse().find((m: { role: string }) => m.role === 'user');
+    expect(lastUser.content).toContain('Make 20 flashcards');
+    expect(lastUser.content).toContain('cell transport');
     keyNowhereButMemory(calls);
   });
 
-  it('keeps the result if you leave, and links to a single saved set', async () => {
+  it('Make more with Ask AI on a note opens the dock with the note attached and the make choices up', async () => {
     installFetch();
-    history.replaceState(null, '', '/#/create');
+    const note = createNote({ title: 'Cells', body: 'Mitochondria make ATP.' });
+    history.replaceState(null, '', `/#/note/${note.id}`);
     render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Make more with Ask AI' }));
     await connectOpenAi();
-    for (const part of ['Notes', 'Quiz', 'Memory tricks']) fireEvent.click(screen.getByRole('checkbox', { name: part }));
-    fireEvent.change(screen.getByLabelText('What are you studying?'), { target: { value: 'cell transport' } });
-    aiReply = '```cards\nOsmosis | water crossing a membrane\nDiffusion | spreading from high to low concentration\n```';
-    fireEvent.click(screen.getByRole('button', { name: 'Make' }));
-    await screen.findByRole('button', { name: 'Save' }, { timeout: 5000 });
-    // The save button renders before the passive effect that stores the turns (#123).
-    await waitFor(() => expect(JSON.parse(localStorage.getItem('blanklearn:create:v2') ?? '[]')[0].state.turns).toHaveLength(2));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Open flashcards' }).getAttribute('href')).toMatch(/^#\/set\/[a-z0-9]{6,24}\/flashcards$/));
-    expect(location.hash).toBe('#/create');
-  });
-
-  it('keeps references out of the saved conversation while sending them once, with no topic needed (#219)', async () => {
-    const calls = installFetch();
-    history.replaceState(null, '', '/#/create');
-    render(<App />);
-    await connectOpenAi();
-    const make = () => screen.getByRole('button', { name: 'Make' }) as HTMLButtonElement;
-    expect(make().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Attach files' }));
-    fireEvent.change(screen.getByLabelText('Pasted reference text'), { target: { value: 'secret reference marker' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add text' }));
-    expect(make().disabled).toBe(false);
-    aiReply = '```cards\nOsmosis | water crossing a membrane\nDiffusion | spreading down a gradient\n```';
-    fireEvent.click(make());
-    await screen.findByRole('button', { name: 'Save' }, { timeout: 5000 });
-
-    const sent = JSON.parse(String(calls.find((c) => c.url === 'https://api.openai.com/v1/chat/completions')?.init?.body));
-    expect(sent.messages[0].content).toContain('secret reference marker');
-    expect(sent.messages.at(-1).content).not.toContain('secret reference marker');
-    expect(sent.messages.at(-1).content).toContain('from the attached references');
-    expect(JSON.stringify(Object.values(localStorage))).not.toContain('secret reference marker');
-    expect(buildFullBackup()).not.toContain('secret reference marker');
-  });
-
-  it('shows the provider\'s error and offers a retry', async () => {
-    // Shorten the provider retry backoff (500ms + 1000ms of real waiting) to
-    // zero. The range keeps waitFor's 5000ms timeout (and sub-500ms polling
-    // timers) real. The beforeEach unstubs globals, so this lasts one test.
-    const realSetTimeout = globalThis.setTimeout;
-    vi.stubGlobal(
-      'setTimeout',
-      ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
-        realSetTimeout(fn, ms !== undefined && ms >= 500 && ms < 5000 ? 0 : ms, ...args)) as typeof setTimeout
-    );
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: unknown) =>
-        String(input).startsWith('https://api.openai.com/')
-          ? new Response(JSON.stringify({ error: { message: 'You exceeded your current quota' } }), { status: 429 })
-          : fakeResponse({ status: 'ok' })
-      )
-    );
-    history.replaceState(null, '', '/#/create');
-    render(<App />);
-    await connectOpenAi();
-    fireEvent.change(screen.getByLabelText('What are you studying?'), { target: { value: 'ATP' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Make' }));
-    // The 429 is retried twice before the error is shown (backoff shortened above).
-    expect((await screen.findByRole('alert', {}, { timeout: 5000 })).textContent).toMatch(/over your rate limit or credit \(429\)/);
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(await screen.findByText('Note: Cells')).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Make something' })).toBeTruthy();
+    // Nothing was sent: the dock is open, still on the note's address.
+    expect(location.hash).toBe(`#/note/${note.id}`);
   });
 });
 

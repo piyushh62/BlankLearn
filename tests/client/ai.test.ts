@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { appGuide, cardsFromReply, internalRoute, parseChat, replyMarkdown, splitAtCards, systemPrompt } from '../../src/client/ai/chat';
+import { appGuide, cardsFromReply, internalRoute, parseChat, QUICK_MAKE, quickMakePrompt, replyMarkdown, splitAtCards, systemPrompt } from '../../src/client/ai/chat';
 import { SET_MODE_IDS } from '../../src/client/modes';
 import { enabledConnections, insecureEndpointWarning, newConnection, parseAiSettings, pickModel, removeConnection, resolveChoice, testResult, unpickModel } from '../../src/client/ai/connections';
 import { loadSettings, saveSettings } from '../../src/client/settings';
 import { testedAgo } from '../../src/client/components/AiConnections';
-import { createPrompt, notesFromReply, parseCreate } from '../../src/client/ai/create';
+import { parseCreate } from '../../src/client/ai/create';
 import { forgetAllKeys, getApiKey, setApiKey } from '../../src/client/ai/keyStore';
 import {
   AiError,
@@ -551,34 +551,20 @@ describe('AI chat helpers', () => {
     }
   });
 
-  it('writes a prompt for each kind of creation', () => {
-    const notes = { count: 20, topic: '', notesTitle: 'Cells' };
-    expect(createPrompt({ ...notes, kind: 'flashcards' })).toMatch(/^Make study material from my notes "Cells"\.[\s\S]*20 cards/);
-    expect(createPrompt({ ...notes, kind: 'questions', topic: 'mitosis' })).toContain('focusing on: mitosis');
-    expect(createPrompt({ ...notes, kind: 'notes', notesTitle: null, topic: 'the Krebs cycle' })).toContain('about: the Krebs cycle');
-    expect(createPrompt({ ...notes, kind: 'notes' })).toContain('**bold**');
-    expect(createPrompt({ ...notes, kind: 'tricks', missed: [{ term: 'ATP', definition: 'energy' }] })).toContain('- ATP: energy');
-    expect(createPrompt({ ...notes, kind: 'flashcards', notesTitle: null, topic: 'x'.repeat(400) })).toContain('from this text:');
+  it('writes one-tap quick-make prompts, asking for a topic when nothing is attached', () => {
+    expect(quickMakePrompt('everything', true, '')).toContain('create_study_packs');
+    expect(quickMakePrompt('everything', true, '')).toContain('memory tricks');
+    expect(quickMakePrompt('cards', false, 'cell transport')).toContain('cell transport');
+    expect(quickMakePrompt('cards', false, '')).toContain('ask me what to cover');
+    expect(quickMakePrompt('notes', true, '')).toContain('**bold**');
+    expect(quickMakePrompt('slides', true, '')).toContain('create_presentation');
+    expect(QUICK_MAKE.map((q) => q.id)).toEqual(['everything', 'cards', 'quiz', 'notes', 'slides', 'tricks']);
+    // The material-quality rules the old Make prompt carried now ride in the chat prompt.
+    expect(systemPrompt(null, [], false, false, false)).toContain('checked for every study mode');
+    expect(systemPrompt(null, [], false, false, false)).toContain('one correct answer per question');
   });
 
-  it('unwraps notes the AI fenced, and keeps a creation across visits', () => {
-    expect(notesFromReply('```markdown\n# Cells\n\nText\n```')).toBe('# Cells\n\nText');
-    expect(notesFromReply('# Cells')).toBe('# Cells');
-    expect(notesFromReply('```md\n# Cells\n```\n')).toBe('# Cells');
-    expect(notesFromReply('```markdown\r\n# Cells\r\n\r\nText\r\n```\r\n')).toBe('# Cells\n\nText');
-    expect(notesFromReply('  ~~~markdown\n# Cells\n  ~~~')).toBe('# Cells');
-    expect(notesFromReply('````markdown\n# Cells\n\n```js\nx()\n```\n````')).toBe('# Cells\n\n```js\nx()\n```');
-    // A ```markdown wrapper around notes with their own code blocks loses only the wrapper.
-    expect(notesFromReply('```markdown\n# Code\n\n```js\nx()\n```\n\nText\n```')).toBe('# Code\n\n```js\nx()\n```\n\nText');
-  });
-
-  it('leaves replies alone that only start and end with separate code blocks', () => {
-    const separate = '```\nfirst()\n```\n\n**Loop**: runs code again\n\n```\nsecond()\n```';
-    expect(notesFromReply(separate)).toBe(separate);
-    const twoNotes = '```markdown\n# A\n```\n\nBetween\n\n```markdown\n# B\n```';
-    expect(notesFromReply(twoNotes)).toBe(twoNotes);
-    const code = '```js\nx()\n```';
-    expect(notesFromReply(code)).toBe(code);
+  it('keeps a saved creation parseable across visits (for the Ask AI migration)', () => {
     const saved = parseCreate(JSON.stringify({ kind: 'notes', count: 40, topic: 't', setId: 'nothex!!', turns: [{ role: 'user', content: 'a' }, { role: 'system', content: 'x' }] }));
     expect(saved).toMatchObject({ kind: 'notes', count: 40, topic: 't', setId: null, turns: [{ role: 'user', content: 'a' }] });
     expect(parseCreate('{"kind":"evil","count":7}')).toMatchObject({ kind: 'complete', count: 20 });

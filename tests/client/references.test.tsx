@@ -11,8 +11,8 @@ import {
   referenceFromSet,
   sortedReferences
 } from '../../src/client/ai/references';
-import { createPrompt } from '../../src/client/ai/create';
 import { setApiKey } from '../../src/client/ai/keyStore';
+import { quickMakePrompt } from '../../src/client/ai/chat';
 import ReferencePicker from '../../src/client/components/ReferencePicker';
 import Assistant from '../../src/client/components/Assistant';
 import { newConnection, type AiSettings } from '../../src/client/ai/connections';
@@ -56,9 +56,10 @@ describe('AI references', () => {
     const block = referenceBlock(refs);
     expect(block.indexOf('saved-set')).toBeLessThan(block.indexOf('Alpha notes'));
     expect(block).toContain('Reference 1: saved-set “Cells”');
-    const prompt = createPrompt({ kind: 'notes', count: 10, topic: '', notesTitle: null, references: [refs[0]!, refs[1]!] });
-    expect(prompt).toContain('from the attached references');
+    // In Ask AI the references ride in the system block, never in the saved chat.
+    const prompt = quickMakePrompt('notes', true, '');
     expect(prompt).not.toContain('### Reference 1: saved-set “Cells”');
+    expect(block).toContain('### Reference 1: saved-set “Cells”');
   });
 
   it('deduplicates and refuses to exceed the combined cap without dropping valid additions', () => {
@@ -114,7 +115,6 @@ describe('AI references', () => {
         onAiChange={() => {}}
         onManage={() => {}}
         onPrivacy={() => {}}
-        onCreate={() => {}}
         onCreateSet={() => {}}
         onAddCards={() => {}}
         onClose={() => {}}
@@ -156,7 +156,6 @@ describe('AI references', () => {
         onAiChange={() => {}}
         onManage={() => {}}
         onPrivacy={() => {}}
-        onCreate={() => {}}
         onCreateSet={() => {}}
         onAddCards={() => {}}
         onClose={() => {}}
@@ -256,7 +255,6 @@ describe('AI references', () => {
         onAiChange={() => {}}
         onManage={() => {}}
         onPrivacy={() => {}}
-        onCreate={() => {}}
         onCreateSet={() => {}}
         onAddCards={() => {}}
         onClose={() => {}}

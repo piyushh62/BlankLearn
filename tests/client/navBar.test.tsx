@@ -30,7 +30,6 @@ function sidebarProps(overrides: Partial<SidebarProps> = {}): SidebarProps {
     newNote: vi.fn(),
     newDeck: vi.fn(),
     newSet: vi.fn(),
-    openCreate: vi.fn(),
     newFolder: vi.fn(),
     notes: [],
     quizzes: [],

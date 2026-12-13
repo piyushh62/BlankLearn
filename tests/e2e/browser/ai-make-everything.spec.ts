@@ -2,21 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { connectMock, MOCK_BASE_URL } from './helpers';
 
 /**
- * Make with AI makes every study type in one request (notes, flashcards, a
- * quiz, a presentation and memory tricks), saves them together, and every
- * study mode then works on what was made. The mock is structured-JSON, so the
- * request carries the slides schema as well. Browsers run silent.
+ * Ask AI's quick-make Everything chip makes every study type in one job
+ * (notes, flashcards, a quiz, a presentation and memory tricks), saved
+ * through tools: create_study_packs for the pack, then create_presentation.
+ * Every study mode then works on what was made. Browsers run silent.
  */
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
-const hrefId = async (page: Page, name: string): Promise<string> => {
-  const href = await page.getByRole('link', { name }).getAttribute('href');
-  expect(href, `link “${name}”`).toBeTruthy();
-  return href!.replace('#/', '');
-};
-
-test('Everything makes all types in one request, and every mode works on the set', async ({ page, request }) => {
+test('Everything makes all types in one job, and every mode works on the set', async ({ page, request }) => {
   await page.addInitScript(() => {
     try {
       Object.defineProperty(window, 'speechSynthesis', {
@@ -31,37 +25,44 @@ test('Everything makes all types in one request, and every mode works on the set
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
-  await connectMock(page, 'mock-create-everything');
-  await page.goto('/#/create');
-  await page.getByLabel('What are you studying?').fill('energy basics');
-  await page.getByRole('button', { name: 'Everything' }).click();
-  for (const part of ['Notes', 'Flashcards', 'Quiz', 'Presentation', 'Memory tricks']) {
-    await expect(page.getByRole('checkbox', { name: part })).toBeChecked();
-  }
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await connectMock(page, 'mock-make');
+  await page.goto('/#/ask');
+  await page.getByLabel('Message').fill('energy basics');
+  await page.getByRole('button', { name: 'Everything', exact: true }).click();
 
-  // One reply, every section previewed, the presentation as a slide list.
-  await expect(page.getByRole('region', { name: 'Presentation' })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('1. Energy basics')).toBeVisible();
-  await expect(page.getByText(/Picture: plot/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save' })).toBeVisible();
+  // The agent saves the pack with tools, then the presentation, then reports.
+  await expect(page.getByText(/Made everything about energy basics/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('group', { name: /^Done: Create 1 study pack/ })).toBeVisible();
+  const deckGroup = page.getByRole('group', { name: /^Done: Save presentation/ });
+  await expect(deckGroup).toBeVisible();
+  const deckHref = await deckGroup.getByRole('link', { name: 'Open' }).getAttribute('href');
+  expect(deckHref).toBeTruthy();
+  const deckPath = deckHref!.replace('#/', '');
 
-  await page.getByRole('button', { name: 'Save' }).click();
-  const notePath = await hrefId(page, 'Open notes');
-  // "Open flashcards" opens the flashcards mode itself; the set's own path is its first two parts.
-  const flashcardsPath = await hrefId(page, 'Open flashcards');
-  expect(flashcardsPath).toMatch(/^set\/[0-9a-z]+\/flashcards$/);
-  const setPath = flashcardsPath.split('/').slice(0, 2).join('/');
-  const quizPath = await hrefId(page, 'Open quiz');
-  const deckPath = await hrefId(page, 'Open presentation');
+  // The saved items sit together in their folder in the library.
+  const openFromLibrary = async (name: string): Promise<string> => {
+    await page.goto('/#/library');
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: 'Energy basics', exact: true }).click();
+    await page.getByText(name, { exact: true }).first().click();
+    await expect(page).toHaveURL(/#\/(note|set|quiz|deck)\//, { timeout: 15_000 });
+    return page.url().split('#/')[1]!;
+  };
+  const notePath = await openFromLibrary('Energy basics notes');
+  const quizPath = await openFromLibrary('Energy basics quiz');
+  const setFullPath = await openFromLibrary('Energy basics cards');
+  // The set's own path is its first two parts (the mode follows).
+  const setPath = setFullPath.split('/').slice(0, 2).join('/');
   const setId = setPath.split('/')[1]!;
-  await expect(page.getByRole('link', { name: 'Fill in blanks' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Memory' })).toBeVisible();
 
-  // Exactly one AI request made all of it.
-  const seen = (await (await request.get(`${new URL(MOCK_BASE_URL).origin}/__requests`)).json()) as Array<{ url: string; body?: { model?: string } }>;
-  const makeRequests = seen.filter((entry) => entry.url === '/v1/chat/completions' && entry.body?.model === 'mock-create-everything');
-  expect(makeRequests).toHaveLength(1);
+  // Three requests made all of it: the pack call, the presentation call, the report.
+  const seen = (await (await request.get(`${new URL(MOCK_BASE_URL).origin}/__requests`)).json()) as Array<{
+    url: string;
+    body?: { model?: string; messages?: Array<{ role?: string; content?: unknown }> };
+  }>;
+  const makeRequests = seen.filter((entry) => entry.url === '/v1/chat/completions' && entry.body?.model === 'mock-make');
+  expect(makeRequests).toHaveLength(3);
+  expect(JSON.stringify(makeRequests[0]?.body)).toContain('complete study pack');
+  expect(JSON.stringify(makeRequests[0]?.body)).toContain('create_study_packs');
 
   const openMode = async (mode: string) => {
     await page.goto(`/#/${setPath}/${mode}`);
@@ -171,9 +172,10 @@ test('Everything makes all types in one request, and every mode works on the set
   await expect(page.getByRole('dialog').getByText("Couldn't draw this graph")).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  // The saved notes open too.
+  // The saved notes open too, memory tricks included.
   await page.goto(`/#/${notePath}`);
   await expect(page.locator('main')).toContainText('Kinetic energy');
+  await expect(page.locator('main')).toContainText('bowling ball');
 
   expect(pageErrors).toEqual([]);
 });

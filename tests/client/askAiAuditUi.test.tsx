@@ -37,7 +37,6 @@ function renderAssistant(over: Record<string, unknown> = {}) {
     onAiChange: () => {},
     onManage: () => {},
     onPrivacy: () => {},
-    onCreate: () => {},
     onCreateSet: () => {},
     onAddCards: () => {},
     onClose: () => {},

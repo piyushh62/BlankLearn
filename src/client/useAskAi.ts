@@ -26,7 +26,6 @@ interface UseAskAiDeps {
   showSet: boolean;
   openSetId: string | null;
   openSettings: (section: SettingsSection) => void;
-  openCreate: (from?: { setId?: string | null; noteId?: string; folderId?: string | null }) => void;
   saveSet: (markdown: string, folderId?: string | null) => Promise<string | null>;
   saveCards: (pairs: CardPair[], title: string, folderId?: string | null) => Promise<string | null>;
   moveSets: (ids: readonly string[], folderId: string | null) => void;
@@ -52,7 +51,7 @@ interface UseAskAiDeps {
  * open/request state stays in App because navigation closes the panel.
  */
 export function useAskAi(deps: UseAskAiDeps) {
-  const { settings, updateSettings, recent, recentRef, showSet, openSetId, openSettings, openCreate, saveSet, saveCards, moveSets, addCardsToSet, deleteSets, goTo, openRoute, showToast, setAskOpen, toggleAsk, setAskRequest, askRequest, setPaletteOpen, updateRecent, studyRef } = deps;
+  const { settings, updateSettings, recent, recentRef, showSet, openSetId, openSettings, saveSet, saveCards, moveSets, addCardsToSet, deleteSets, goTo, openRoute, showToast, setAskOpen, toggleAsk, setAskRequest, askRequest, setPaletteOpen, updateRecent, studyRef } = deps;
   const toggleAskRef = useRef(toggleAsk);
   toggleAskRef.current = toggleAsk;
 
@@ -60,7 +59,12 @@ export function useAskAi(deps: UseAskAiDeps) {
   const askRequestId = useRef(0);
   /** Open Ask AI with a question ready to edit and send, a set's notes and any context shown as chips. */
   const askAi = useCallback(
-    (text: string, setId: string | null, context?: AskContext, opts?: { auto?: boolean; tutor?: boolean; noteId?: string }) => {
+    (
+      text: string,
+      setId: string | null,
+      context?: AskContext,
+      opts?: { auto?: boolean; tutor?: boolean; noteId?: string; quizId?: string; deckId?: string; folderId?: string; make?: boolean }
+    ) => {
       askRequestId.current += 1;
       setAskRequest({ id: askRequestId.current, text, setId, context, ...opts });
       setAskOpen(true);
@@ -166,7 +170,6 @@ export function useAskAi(deps: UseAskAiDeps) {
       setAskOpen(false);
       openSettings('about');
     },
-    onCreate: () => openCreate({ setId: showSet ? openSetId : null }),
     onCreateSet: (cards: CardPair[], title: string) =>
       void saveCards(cards, title).then((id) => {
         if (id) showToast({ text: `Saved ${cards.length} cards to your library.` });

@@ -55,7 +55,6 @@ function open(tools?: AppTools, opts: { sets?: EditorSet[]; layout?: 'page' | 'd
       onAiChange={none}
       onManage={none}
       onPrivacy={none}
-      onCreate={none}
       onCreateSet={none}
       onAddCards={none}
       onClose={none}

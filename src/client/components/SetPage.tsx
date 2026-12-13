@@ -100,7 +100,7 @@ interface SetPageProps {
   moveSets: (ids: readonly string[], folderId: string | null) => void;
   hasAi: boolean;
   askAi: (text: string, setId: string | null, context?: AskContext) => void;
-  openCreate: (from?: { setId?: string | null; noteId?: string; folderId?: string | null }) => void;
+  onMakeMore: () => void;
   openSetId: string | null;
   ai: SettingsValue['ai'];
   openMode: (mode: Mode) => void;
@@ -128,7 +128,7 @@ interface SetPageProps {
 
 /** The open set's page: overview, blanks and the study modes, as App rendered them inline. */
 export default function SetPage(props: SetPageProps) {
-  const { mode, quizTitle, modeLabel, study, exercise, generationInput, blanks, answers, gradeByBlankId, grade, retryIds, answeredCount, isGenerating, isGrading, editingSource, setEditingSource, source, setSource, words, feedbackEdited, notice, setNotice, regenerateOpenSet, openSaved, openExam, changeOpenExam, moveSets, hasAi, askAi, openCreate, openSetId, ai, openMode, openReview, editingBlanks, setEditingBlanks, blankText, setBlankText, blankMessage, setBlankMessage, blankUndo, blankPhrase, applyOverrides, changeLevel, handleGrade, handleRetryIncorrect, handleRetryAll, handleCopyAnki, handleDownloadAnki, exportStatus, scoreRef, handleAnswerChange, handleEnterNext } = props;
+  const { mode, quizTitle, modeLabel, study, exercise, generationInput, blanks, answers, gradeByBlankId, grade, retryIds, answeredCount, isGenerating, isGrading, editingSource, setEditingSource, source, setSource, words, feedbackEdited, notice, setNotice, regenerateOpenSet, openSaved, openExam, changeOpenExam, moveSets, hasAi, askAi, onMakeMore, openSetId, ai, openMode, openReview, editingBlanks, setEditingBlanks, blankText, setBlankText, blankMessage, setBlankMessage, blankUndo, blankPhrase, applyOverrides, changeLevel, handleGrade, handleRetryIncorrect, handleRetryAll, handleCopyAnki, handleDownloadAnki, exportStatus, scoreRef, handleAnswerChange, handleEnterNext } = props;
 
   // Blank edits are shown as blanks, and a block without blanks needs no note: both are noise
   // here. The rest are shown once each, however many blocks raised them.
@@ -200,8 +200,8 @@ export default function SetPage(props: SetPageProps) {
                     Share link
                   </button>
                   {/* Always offered: without a connection the form shows how to connect one. */}
-                  <button type="button" className="btn btn-link" onClick={() => openCreate({ setId: openSetId, folderId: openSaved?.folderId ?? null })}>
-                    Make more with AI
+                  <button type="button" className="btn btn-link" onClick={onMakeMore}>
+                    Make more with Ask AI
                   </button>
                   {hasAi && (
                     <button

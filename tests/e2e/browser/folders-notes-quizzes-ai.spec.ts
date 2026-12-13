@@ -140,7 +140,7 @@ test('Ask AI saves a whole pack; open its note, then undo just that save', async
 test('no page scrolls sideways at 390px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await seedLibrary(page, { withFolder: true });
-  // Connect the mock so Ask AI and Make with AI show their working forms.
+  // Connect the mock so Ask AI shows its working form.
   await connectMock(page, 'mock-pack');
 
   const pages: Array<[string, string, () => Locator]> = [
@@ -153,7 +153,6 @@ test('no page scrolls sideways at 390px', async ({ page }) => {
     ['dashboard', '/#/dashboard', () => page.getByRole('heading', { name: 'Dashboard', exact: true })],
     ['review', '/#/review', () => page.getByRole('heading', { name: 'Review', exact: true })],
     ['ask', '/#/ask', () => page.getByRole('heading', { name: 'What are you studying?' })],
-    ['create', '/#/create', () => page.getByRole('heading', { name: 'Make with AI' })],
     ['settings', '/#/settings', () => page.getByRole('heading', { name: 'Settings', exact: true })],
     ['settings AI', '/#/settings/ai', () => page.getByRole('heading', { name: 'Settings', exact: true })]
   ];
@@ -163,4 +162,9 @@ test('no page scrolls sideways at 390px', async ({ page }) => {
     await expect(ready(), label).toBeVisible();
     await expectNoHorizontalScroll(page, label);
   }
+
+  // The old Make address lands on Ask AI instead.
+  await page.goto('/#/create', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: 'What are you studying?' }), 'create redirect').toBeVisible();
+  await expectNoHorizontalScroll(page, 'create redirect');
 });
