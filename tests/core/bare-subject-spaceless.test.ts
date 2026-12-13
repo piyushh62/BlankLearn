@@ -81,6 +81,29 @@ describe('D6: determiner-less capitalised subject', () => {
     expect(surfaces('Coffee filters remove grounds.')).not.toContain('Coffee');
   });
 
+  it('does not blank the modifier of a compound subject whose predicate is off-list', () => {
+    // `filters` is noun-or-verb and `clog` is on neither verb list: the head
+    // is the compound `Coffee filters`, so `Coffee` is only its modifier.
+    expect(surfaces('Coffee filters clog drains very quickly.')).not.toContain('Coffee');
+    expect(surfaces('Coffee filters clog drains.')).not.toContain('Coffee');
+    expect(surfaces('Coffee filters block pipes very quickly.')).not.toContain('Coffee');
+    expect(surfaces('Mud pumps clog drains very quickly.')).not.toContain('Mud');
+    expect(surfaces('Paper filters clog drains overnight.')).not.toContain('Paper');
+  });
+
+  it('does not take an abbreviation dot for the sentence end', () => {
+    // No final terminator: the dots in `e.g.` must not complete the sentence.
+    expect(surfaces('Chloroplast converts sunlight e.g. energy in plants')).not.toContain('Chloroplast');
+    expect(surfaces('Chloroplast converts sunlight, e.g. energy-rich sugars in leaves')).not.toContain(
+      'Chloroplast',
+    );
+    expect(surfaces("Chloroplast converts sunlight in Dr. Lee's leaf cells")).not.toContain('Chloroplast');
+    expect(surfaces('Chloroplast converts sunlight e.g. energy vs. heat in plants')).not.toContain('Chloroplast');
+    expect(surfaces('Mitochondria produce energy, i.e. ATP, during respiration')).not.toContain('Mitochondria');
+    // With a real final terminator the same shape blanks its subject again.
+    expect(surfaces('Chloroplast converts sunlight e.g. energy in plants.')).toContain('Chloroplast');
+  });
+
   it('marks the promoted candidate in analyze output', () => {
     const analysis = analyzeCandidates({ sourceMarkdown: BARE_SUBJECT, difficulty: 85 });
     const promoted = analysis.candidates.find((c) => c.surface === 'Chloroplast');

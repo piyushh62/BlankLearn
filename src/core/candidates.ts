@@ -8,7 +8,7 @@ import {
 } from './substantive.js';
 import { buildRangeIndex, rangeKeyOf, type RangeIndex } from './ranges.js';
 import { MAX_CANDIDATES, MAX_SOURCE_BYTES } from './constants.js';
-import { COMMON_CLAUSE_VERBS } from './illustrative.js';
+import { COMMON_CLAUSE_VERBS, isSentenceEndDot } from './illustrative.js';
 import {
   STOPWORDS,
   TERM_SHADOW_MAX_WORDS,
@@ -24,6 +24,7 @@ import {
   enumeratePhrases,
   enumerateNominalRuns,
   hasBarePredicateWithObject,
+  isAdverbToken,
   isBareFunctionWord,
   isModifierToken,
   isSupportingDeterminer,
@@ -129,7 +130,19 @@ const SPACELESS_WARNING_MESSAGE =
 /** A capitalised single word (initial upper, rest lower): the shape of a
  * determiner-less sentence subject (`Chloroplast converts ...`). */
 const CAPITALISED_WORD_RE = /^\p{Lu}\p{Ll}+$/u;
-const SENTENCE_TERMINATOR_RE = /[.!?]/u;
+
+/** True when the source span holds a real sentence terminator. A dot that ends
+ * an abbreviation (`e.g.`, `Dr.`, `etc.`) is not one, so a fragment whose only
+ * dots are abbreviations (`... sunlight e.g. energy in plants`) stays a
+ * fragment. */
+function hasSentenceTerminator(source: string, from: number, to: number): boolean {
+  for (let i = from; i < to; i += 1) {
+    const ch = source[i] as string;
+    if (ch === '!' || ch === '?') return true;
+    if (ch === '.' && isSentenceEndDot(source, i)) return true;
+  }
+  return false;
+}
 
 type TokClass = TermTokenClass;
 type Tok = TermToken;
@@ -245,6 +258,11 @@ export function tokenizeNode(node: ParsedTextNode): Tok[] {
   if (cached !== undefined) return cached;
   const toks: Tok[] = [];
   const raw = node.text;
+  const atSentenceBoundary = (index: number): boolean => {
+    const ch = raw[index] as string;
+    // An abbreviation dot (`e.g. energy`, `Dr. Lee`) does not end a sentence.
+    return ch === '.' ? isSentenceEndDot(raw, index) : '.!?;:'.includes(ch);
+  };
   for (const m of raw.matchAll(TOKEN_RE)) {
     const text = m[0];
     if (!text) continue;
@@ -275,10 +293,10 @@ export function tokenizeNode(node: ParsedTextNode): Tok[] {
         while (previous >= 0 && /["'”’)\]]/u.test(raw[previous] as string)) previous -= 1;
         sentenceStart = false;
         if (previous >= 0) {
-          sentenceStart = '.!?;:'.includes(raw[previous] as string);
+          sentenceStart = atSentenceBoundary(previous);
         }
       } else {
-        sentenceStart = '.!?;:'.includes(raw[previous] as string);
+        sentenceStart = atSentenceBoundary(previous);
       }
     }
     const bare = uncharged.replace(/['’ʼ-]/gu, '');
@@ -1445,6 +1463,44 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
       // first was a plural noun head, so the capitalised word is a modifier.
       const after = toks[ti + 2];
       if (after !== undefined && after.cls === 'word' && gapIsWhitespace(node, next, after) && isBareSubjectVerb(after)) continue;
+      // `Coffee filters clog drains very quickly`: `filters` is noun-or-verb,
+      // and the real predicate (`clog`) is on neither verb list, so the check
+      // above misses it. When the following word itself proves a base
+      // predicate with an `-s`-shaped object, the `-s` word reads as the
+      // plural subject head and the capitalised word as its modifier. One
+      // more noun signal is required: the stem ends like an agent noun
+      // (`filter`), or an adverb closes the clause. Without either, the
+      // singular-subject reading stands (`Virus infects host cells`), and a
+      // proven-style object keeps it too (`Kidney filters blood plasma`).
+      if (
+        isThirdPersonLike(next) &&
+        after !== undefined &&
+        after.cls === 'word' &&
+        gapIsWhitespace(node, next, after) &&
+        hasBarePredicateWithObject(toks, ti + 1)
+      ) {
+        let objectIndex = ti + 3;
+        while (isSupportingDeterminer(toks, objectIndex)) objectIndex += 1;
+        const object = toks[objectIndex];
+        let chainJoined = object !== undefined && object.cls === 'word';
+        for (let j = ti + 2; chainJoined && j < objectIndex; j += 1) {
+          chainJoined = gapIsWhitespace(node, toks[j] as Tok, toks[j + 1] as Tok);
+        }
+        const stem = next.normalized.endsWith('ies')
+          ? `${next.normalized.slice(0, -3)}y`
+          : next.normalized.slice(0, -1);
+        // An adverb may sit one intensifier away (`drains very quickly`).
+        const adverbTail =
+          isAdverbToken(toks[objectIndex + 1]) || isAdverbToken(toks[objectIndex + 2]);
+        if (
+          chainJoined &&
+          object !== undefined &&
+          isThirdPersonLike(object) &&
+          (/(?:er|or)$/u.test(stem) || adverbTail)
+        ) {
+          continue;
+        }
+      }
       let sentenceEnd = node.range.end;
       for (let j = ti + 1; j < toks.length; j += 1) {
         if ((toks[j] as Tok).sentenceStart) {
@@ -1452,7 +1508,7 @@ export function extractCandidates(parsed: ParsedDocument, input: GenerationInput
           break;
         }
       }
-      if (!SENTENCE_TERMINATOR_RE.test(source.slice(tok.end, sentenceEnd))) continue;
+      if (!hasSentenceTerminator(source, tok.end, sentenceEnd)) continue;
       candidate.ineligibleReasons = [];
       candidate.eligible = true;
       candidate.reasons = [...(candidate.reasons ?? []), 'bare-subject-term'];
