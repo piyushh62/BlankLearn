@@ -13,6 +13,9 @@ import EmptyState from './EmptyState';
 import RichText, { hasBlocks } from './RichText';
 import { VisualHostContext, type VisualHost } from './visuals/context';
 import FolderPicker from './FolderPicker';
+import { StudyChips } from './StudyStrip';
+import { quizToCards } from '../studyNav';
+import type { StudyModeId } from '../modes';
 import '../styles/quiz.css';
 
 /** The share panel (and its compressor) loads only when Share link is pressed. */
@@ -25,6 +28,8 @@ type Props = {
   onAsk?: (question: string, context?: AskContext) => void;
   /** Open Make with AI with this quiz as the source. Always offered: without a connection the form shows how to connect one. */
   onMakeWithAi?: (quiz: Quiz) => void;
+  /** Study this quiz as flashcards (making the card set on first tap); absent without the Study strip. */
+  onOpenQuizMode?: (quiz: Quiz, mode: StudyModeId) => void;
   showToast: (t: ToastValue) => void;
 };
 
@@ -44,7 +49,7 @@ const pct = (correct: number, total: number) => (total ? Math.round((correct / t
  * checking at the end), the right answer tracked through each shuffle, the
  * missed ones to retry, and finished sittings recorded as best and last.
  */
-export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onMakeWithAi, showToast }: Props) {
+export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onMakeWithAi, onOpenQuizMode, showToast }: Props) {
   const quizzes = quizStore.useAll();
   const quiz = quizzes.find((q) => q.id === quizId) ?? null;
 
@@ -379,6 +384,15 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onMakeWithA
               Share link
             </button>
           </div>
+          {onOpenQuizMode && (
+            <div className="study-strip">
+              <div className="study-strip-head">
+                <h2 className="study-strip-title">Study these questions</h2>
+                <span className="meta">As flashcards — the first tap makes the set</span>
+              </div>
+              <StudyChips cards={quizToCards(quiz)} label="Study this quiz as flashcards" onOpen={(mode) => onOpenQuizMode(quiz, mode)} />
+            </div>
+          )}
           {shareOpen && (
             <Suspense fallback={null}>
               <ShareLinkDialog item={{ kind: 'quiz', title: quiz.title, questions: quiz.questions }} onClose={() => setShareOpen(false)} />

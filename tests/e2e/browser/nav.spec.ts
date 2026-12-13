@@ -85,47 +85,44 @@ test('library type chips carry counts, filter by keyboard, and are remembered', 
   await expect(page.getByText('Photosynthesis set', { exact: true })).toHaveCount(0);
 });
 
-test('the phone bar has five tabs, an AI sheet and a More sheet', async ({ page }) => {
+test('the phone bar has Home, Study, Games, Library and Ask AI tabs plus a More sheet', async ({ page }) => {
   await stubAudio(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await seedLibrary(page);
   await page.goto('/#/');
 
   const nav = page.getByRole('navigation', { name: 'Main' });
-  for (const name of ['Home', 'Library', 'Review', 'AI', 'More']) {
+  for (const name of ['Home', 'Study', 'Games', 'Library', 'Ask AI', 'More']) {
     await expect(nav.getByRole('button', { name, exact: true })).toBeVisible();
   }
-  await expect(nav.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
+  await expect(nav.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
   await expect(nav.getByRole('button', { name: 'Make with AI' })).toHaveCount(0);
   await expect(nav.getByRole('button', { name: 'Progress' })).toHaveCount(0);
 
-  // The AI sheet offers both AI destinations; Escape closes it and focus returns.
-  const aiTab = nav.getByRole('button', { name: 'AI', exact: true });
-  await aiTab.click();
-  const aiSheet = page.getByRole('dialog', { name: 'AI' });
-  await expect(aiSheet).toBeVisible();
-  await expect(aiSheet.getByRole('button', { name: 'Make with AI' })).toBeVisible();
-  await expect(aiSheet.getByRole('button', { name: 'Ask AI' })).toBeVisible();
-  await expect(aiTab).toHaveAttribute('aria-expanded', 'true');
-  await page.keyboard.press('Escape');
-  await expect(aiSheet).toBeHidden();
-  await expect(aiTab).toBeFocused();
-
-  // Choosing from the sheet navigates.
-  await aiTab.click();
-  await page.getByRole('dialog', { name: 'AI' }).getByRole('button', { name: 'Ask AI' }).click();
-  await expect(page).toHaveURL(/#\/ask$/);
-
-  // The More sheet carries Progress, Settings and Go to….
-  await nav.getByRole('button', { name: 'More', exact: true }).click();
+  // The More sheet carries the rest; Escape closes it and focus returns.
+  const moreTab = nav.getByRole('button', { name: 'More', exact: true });
+  await moreTab.click();
   const moreSheet = page.getByRole('dialog', { name: 'More' });
+  await expect(moreSheet).toBeVisible();
+  await expect(moreSheet.getByRole('button', { name: 'Review' })).toBeVisible();
   await expect(moreSheet.getByRole('button', { name: 'Progress' })).toBeVisible();
+  await expect(moreSheet.getByRole('button', { name: 'Notes' })).toBeVisible();
+  await expect(moreSheet.getByRole('button', { name: 'Flashcards' })).toBeVisible();
+  await expect(moreSheet.getByRole('button', { name: 'Quizzes' })).toBeVisible();
+  await expect(moreSheet.getByRole('button', { name: 'Presentations' })).toBeVisible();
   await expect(moreSheet.getByRole('button', { name: 'Settings' })).toBeVisible();
   await expect(moreSheet.getByRole('button', { name: 'Go to…' })).toBeVisible();
-  await moreSheet.getByRole('button', { name: 'Progress' }).click();
+  await expect(moreTab).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(moreSheet).toBeHidden();
+  await expect(moreTab).toBeFocused();
+
+  // Choosing from the sheet navigates.
+  await moreTab.click();
+  await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'Progress' }).click();
   await expect(page).toHaveURL(/#\/dashboard$/);
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
-});
+});;
 
 test('a quiz page shows Library, its folder and itself as breadcrumbs; Back still works', async ({ page }) => {
   await stubAudio(page);

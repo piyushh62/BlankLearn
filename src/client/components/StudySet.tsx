@@ -15,6 +15,7 @@ import ProgressPanel from './ProgressPanel';
 import type { OnAsk } from '../ai/ask';
 import type { AiSettings } from '../ai/connections';
 import { formatTenths, isScoredGame, type ScoredGameId, type StudyModeId } from '../modes';
+import { modeShortfall } from '../games';
 
 // The three original modes are screens of their own too; lazily loaded
 // like Recall so a first visit to Home does not download every mode.
@@ -410,8 +411,16 @@ export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange }
           <nav className="mode-grid" aria-label={group.label}>
             {group.modes.map((m) => {
               const stat = m.id === 'blanks' || cards ? modeStat(m.id, study, blanks) : null;
+              const shortfall = cards ? modeShortfall(m.id, cards) : null;
               return (
-                <button key={m.id} type="button" className={`mode-card ${MODE_COLOR[m.id]}`} onClick={() => onOpen(m.id)}>
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`mode-card ${MODE_COLOR[m.id]}${shortfall ? ' is-disabled' : ''}`}
+                  disabled={shortfall !== null}
+                  aria-label={shortfall ? `${m.label}: ${shortfall}` : undefined}
+                  onClick={() => onOpen(m.id)}
+                >
                   <span className="mode-card-top" aria-hidden="true">
                     <span className="mode-block">
                       <NavIcon name={m.id} />
@@ -423,7 +432,11 @@ export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange }
                     {m.method}
                   </span>
                   <span className="mode-card-blurb">{m.id !== 'blanks' && noCards ? 'Needs cards first.' : m.blurb}</span>
-                  {stat && <span className="mode-card-stat">{stat}</span>}
+                  {shortfall ? (
+                    <span className="mode-card-stat is-short">{shortfall}</span>
+                  ) : (
+                    stat && <span className="mode-card-stat">{stat}</span>
+                  )}
                 </button>
               );
             })}

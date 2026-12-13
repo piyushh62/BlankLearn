@@ -19,6 +19,7 @@ import { activeReviewItems, inactiveReviewCardIds } from '../progress';
 import type { RegisteredTool, ToolContext } from './tools';
 import { isChoiceHref, parseChoices } from './choices';
 import { modeShortfall } from '../games';
+import { quizToCards } from '../studyNav';
 import { IN_APP_HREF, SET_MODE_IDS, type StudyModeId } from '../modes';
 
 const MAX_CARDS_OUT = 200;
@@ -367,13 +368,7 @@ const createSetFromQuiz: RegisteredTool<{ quizId: string; title?: string; folder
   },
   handler: async ({ quizId, title, folderId }, context) => {
     const quiz = findQuiz(context, quizId);
-    const cards = quiz.questions
-      .map((q) => {
-        const correct = q.choices[q.answer] ?? '';
-        const why = q.why.trim();
-        return { term: q.prompt.trim(), definition: why ? `${correct}\n\n${why}` : correct };
-      })
-      .filter((c) => c.term && c.definition);
+    const cards = quizToCards(quiz);
     if (!cards.length) throw new Error('That quiz has no questions a flashcard set can be made from.');
     const folder =
       folderId !== undefined
@@ -394,7 +389,7 @@ const SET_MODE_ADDRESSES = SET_MODE_IDS.map((mode) => `#/set/<id>/${mode}`).join
 const openScreen: RegisteredTool<{ destination: string }> = {
   name: 'open_screen',
   description:
-    `Open a screen for the learner, or start a study mode on a set: destination is an in-app address such as #/review, #/library, #/note/<id>, #/quiz/<id>, #/deck/<id> or #/folder/<id>. #/set/<id> is the set home; its modes are ${SET_MODE_ADDRESSES}. A game mode on a set with too few suitable cards reports the shortfall instead of opening; add cards and retry. The learner sees the navigation as an action card; in the full-page chat the screen opens when your reply finishes. Never use it silently instead of answering.`,
+    `Open a screen for the learner, or start a study mode on a set: destination is an in-app address such as #/review, #/study, #/games, #/library, #/notes, #/sets, #/quizzes, #/presentations, #/note/<id>, #/quiz/<id>, #/deck/<id> or #/folder/<id>. #/set/<id> is the set home; its modes are ${SET_MODE_ADDRESSES}. A game mode on a set with too few suitable cards reports the shortfall instead of opening; add cards and retry. The learner sees the navigation as an action card; in the full-page chat the screen opens when your reply finishes. Never use it silently instead of answering.`,
   schema: {
     type: 'object',
     properties: {
