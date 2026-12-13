@@ -605,7 +605,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
           )}
 
           {showSet && exercise && generationInput && (
-            <ChunkBoundary compact>
+            // Not compact: this is the whole screen, so a failed load must say so and offer Reload.
+            <ChunkBoundary>
               <Suspense
                 fallback={
                   <section className="card sheet is-loading" aria-busy="true" aria-labelledby="loading-set-heading">

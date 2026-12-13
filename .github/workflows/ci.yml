@@ -25,9 +25,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-        env:
-          # The 50% default keeps a laptop usable; a CI runner has nothing else to do.
-          VITEST_MAX_WORKERS: '100%'
       # The ENG-1 benchmark is separate from the default suite and reads only
       # committed fixtures; it adds a few hundred milliseconds, not seconds.
       - run: npm run quality
