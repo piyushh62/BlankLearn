@@ -95,7 +95,7 @@ describe('OpenAI-compatible presets', () => {
     const fetchImpl = vi.fn(async () => {
       throw new TypeError('Failed to fetch');
     });
-    const iter = streamEvents({ ...base, provider: 'groq' }, undefined, fetchImpl as unknown as typeof fetch);
+    const iter = streamEvents({ ...base, provider: 'groq' }, undefined, fetchImpl as unknown as typeof fetch, async () => {});
     await expect(iter.next()).rejects.toThrow(/allows direct browser requests/);
   });
 });
