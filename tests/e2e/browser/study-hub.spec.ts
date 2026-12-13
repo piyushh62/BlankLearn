@@ -1,0 +1,127 @@
+import { expect, test } from '@playwright/test';
+import { NOTES, createSetViaHome, silence } from './study-helpers';
+
+test.beforeEach(async ({ page }) => {
+  await silence(page);
+});
+
+// Hub mode buttons are named "<category> <title> <blurb>", so match on the
+// full distinctive prefix (the sidebar has its own Flashcards/Review buttons).
+const MODES: Array<{ name: RegExp; route: string; marker: (page: import('@playwright/test').Page) => Promise<void> }> = [
+  {
+    name: /Cloze deletion Fill in blanks/,
+    route: 'blanks',
+    marker: async (page) => {
+      await expect(page.locator('.blank-input').first()).toBeVisible();
+    }
+  },
+  {
+    name: /Active recall Flashcards/,
+    route: 'flashcards',
+    marker: async (page) => {
+      await expect(page.locator('button.flash-card')).toBeVisible();
+    }
+  },
+  {
+    name: /Mastery learning Learn/,
+    route: 'learn',
+    marker: async (page) => {
+      await expect(page.locator('#learn-prompt')).toBeVisible();
+    }
+  },
+  {
+    name: /Retrieval practice Test/,
+    route: 'test',
+    marker: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Practice test' })).toBeVisible();
+    }
+  },
+  {
+    name: /Free recall Recall/,
+    route: 'recall',
+    marker: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Read it through' })).toBeVisible();
+    }
+  }
+];
+
+test('the empty hub explains itself and offers a start', async ({ page }) => {
+  await page.goto('/#/study');
+  await expect(page.getByText(/Nothing to study yet\./)).toBeVisible();
+  await expect(page.locator('main')).toContainText('Add a set, note or quiz first');
+  await page.getByRole('button', { name: 'Paste notes' }).click();
+  await expect(page.getByLabel('Your notes')).toBeVisible();
+});
+
+test('every study mode opens from the hub for a set', async ({ page }) => {
+  await createSetViaHome(page);
+  for (const mode of MODES) {
+    await page.goto('/#/study');
+    await page.getByRole('button', { name: mode.name }).click();
+    await page.waitForURL(new RegExp(`#\\/set\\/[^/]+\\/${mode.route}$`));
+    await mode.marker(page);
+  }
+});
+
+test('a tiny set shows why a game is unavailable', async ({ page }) => {
+  const { setId } = await createSetViaHome(page, 'Water\n\nWater is H2O and covers'
+    + ' most of the Earth.');
+  await page.goto(`/#/${`set/${setId}`}`);
+  await expect(page.locator('main')).toContainText(/Memory needs 3 pairs/);
+  await expect(page.getByRole('button', { name: /^Memory/ })).toBeDisabled();
+});
+
+test('a note can be picked in the hub and studied from', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New note' }).click();
+  await page.waitForURL(/#\/note\//);
+  await page.getByLabel('Note title').fill('Respiration note');
+  await page.getByLabel('Note body').fill(NOTES);
+
+  await page.goto('/#/study');
+  await page.getByLabel('Studying').selectOption({ index: 0 });
+  await page.getByRole('button', { name: /Active recall Flashcards/ }).click();
+  await page.waitForURL(/#\/set\/[^/]+\/flashcards$/);
+  await expect(page.locator('button.flash-card')).toBeVisible();
+});
+
+// A quiz reaches the library only from the AI maker or a share link, so this
+// test arrives the way a learner with a received link would: open it, save it.
+test('a quiz can be picked in the hub and studied from', async ({ page }) => {
+  const { deflateSync } = await import('fflate');
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c;
+  }
+  const crc32 = (bytes: Uint8Array): number => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const plain = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      kind: 'quiz',
+      title: 'Respiration quiz',
+      questions: [
+        { prompt: 'What gas do plants release?', choices: ['Oxygen', 'Carbon dioxide'], answer: 0, why: 'Photosynthesis releases oxygen.' },
+        { prompt: 'What pigment is green?', choices: ['Haemoglobin', 'Chlorophyll'], answer: 1, why: 'Chlorophyll is the green pigment.' }
+      ]
+    }),
+    'utf8'
+  );
+  const envelope = Buffer.concat([Buffer.from([(crc32(plain) >>> 24) & 0xff, (crc32(plain) >>> 16) & 0xff, (crc32(plain) >>> 8) & 0xff, crc32(plain) & 0xff]), Buffer.from(deflateSync(plain, { level: 9 }))]);
+  const payload = `v1.${envelope.toString('base64url')}`;
+
+  await page.goto(`/#/shared/${payload}`);
+  await page.getByRole('button', { name: 'Save to my library' }).click();
+  await expect(page.getByText('Saved to your library')).toBeVisible();
+
+  await page.goto('/#/study');
+  await page.getByLabel('Studying').selectOption({ label: 'Respiration quiz' });
+  await page.getByRole('button', { name: /Active recall Flashcards/ }).click();
+  await page.waitForURL(/#\/set\/[^/]+\/flashcards$/, { timeout: 30_000 });
+  await expect(page.locator('button.flash-card')).toBeVisible();
+});
