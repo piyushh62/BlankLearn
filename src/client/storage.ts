@@ -103,7 +103,7 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
   // An exercise without its exact generation input cannot be graded — drop it,
   // but keep the pasted feedback so nothing the learner typed is lost.
   const storedExercise = generationInput && isValidExercise(parsed.exercise) ? parsed.exercise : null;
-  const exercise = storedExercise?.algorithmVersion === ALGORITHM_VERSION ? storedExercise : null;
+  const exercise = storedExercise;
   const grade = exercise && isValidGrade(parsed.grade) ? parsed.grade : null;
 
   const answers: Record<string, string> = {};
@@ -142,27 +142,18 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
       answersBySet[setId] = { answers: clean, blanks };
     }
   }
-  // An exercise from an older engine is made again when its set opens. Its typed
-  // answers move to the set's saved answers, which follow each blank by range.
-  if (storedExercise && !exercise && typeof parsed.setId === 'string') {
-    if (Object.values(answers).some((value) => value !== '')) {
-      answersBySet[parsed.setId] = { answers: { ...answers }, blanks: storedExercise.blanks };
-    } else {
-      delete answersBySet[parsed.setId];
-    }
-  }
   // Sessions saved before the draft had its own field held the draft in
   // sourceMarkdown when no exercise was open; keep that text as the draft.
   const draftMarkdown =
     typeof parsed.draftMarkdown === 'string' ? parsed.draftMarkdown : exercise ? '' : sourceMarkdown;
 
-  if (!sourceMarkdown && !exercise && !draftMarkdown) return null;
-  return {
+  if (!sourceMarkdown && !exercise && !draftMarkdown && !Object.keys(answersBySet).length) return null;
+  const session: PersistedSession = {
     version: SESSION_VERSION,
     sourceMarkdown,
     difficulty,
     setId: typeof parsed.setId === 'string' ? parsed.setId : null,
-    generationInput: exercise ? generationInput : generationInput,
+    generationInput,
     exercise,
     answers,
     answersBySet,
@@ -170,6 +161,24 @@ export function parsePersistedSession(raw: string | null): PersistedSession | nu
     grade,
     retryBlankIds: grade ? retryBlankIds : []
   };
+  // An older engine's blanks cannot be graded now: the set is made again when it opens.
+  return exercise && exercise.algorithmVersion !== ALGORITHM_VERSION ? closeOpenSet(session, session.setId) : session;
+}
+
+/**
+ * The session with no set open. The open set's typed answers move to its saved
+ * answers, which follow each blank by its place in the notes when it reopens.
+ */
+export function closeOpenSet(session: PersistedSession, setId: string | null | undefined): PersistedSession {
+  const answersBySet = { ...session.answersBySet };
+  if (setId && session.exercise) {
+    if (Object.values(session.answers).some((value) => value !== '')) {
+      answersBySet[setId] = { answers: session.answers, blanks: session.exercise.blanks };
+    } else {
+      delete answersBySet[setId];
+    }
+  }
+  return { ...session, setId: null, generationInput: null, exercise: null, answers: {}, answersBySet, grade: null, retryBlankIds: [] };
 }
 
 export function serializeSession(session: Omit<PersistedSession, 'version'>): string {

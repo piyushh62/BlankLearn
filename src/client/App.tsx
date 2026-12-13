@@ -33,7 +33,7 @@ import { currentRoute, type Route } from './route';
 import { loadProgress } from './studyStore';
 import { downloadTextFile } from './exportAnki';
 import { SAMPLE_MARKDOWN } from './sample';
-import { loadSession } from './storage';
+import { closeOpenSet, loadSession } from './storage';
 import { retryUnsaved, unsavedEntries, useLibraryReplaced, useOversizeKind, useSaveProblem } from './saveHealth';
 import { canonicalSetId, loadRecent, newSetId, titleFromMarkdown, type RecentQuiz } from './recent';
 import type { SharedSet } from './share';
@@ -67,7 +67,7 @@ export default function App() {
     const setId = restoredSetId(saved, initialRecentList);
     const routeSetId = initialRoute.view === 'set' ? canonicalSetId(initialRecentList, initialRoute.setId) : null;
     const keep = initialRoute.view !== 'set' || setId === routeSetId;
-    return { session: keep ? saved : null, setId: keep ? setId : null };
+    return keep ? { session: saved, setId } : { session: closeOpenSet(saved, setId), setId: null };
   });
 
   const [error, setError] = useState<string | null>(null);
