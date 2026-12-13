@@ -20,16 +20,16 @@ test('write what you remember, see what you left out, then recall it all', async
   await expect(check).toBeEnabled();
   await check.click();
 
-  // Score and the left-out terms are shown straight away.
+  // Score straight away; the left-out terms are named on the re-read step.
   await expect(page.getByRole('heading', { name: 'You recalled 60% of the terms.' })).toBeVisible();
   await expect(page.locator('.display-num')).toHaveText('3 / 5');
-  await expect(page.locator('main')).toContainText('Stomata');
-  await expect(page.locator('main')).toContainText('Chloroplast');
+  await expect(page.locator('main')).toContainText('2 terms still to recall');
 
   // Re-read just the missing two, hide them, write them.
   await page.getByRole('button', { name: "Show what's left" }).click();
   await expect(page.getByRole('heading', { name: 'Re-read the 2 you left out' })).toBeVisible();
   await expect(page.locator('.recall-left')).toContainText('Stomata');
+  await expect(page.locator('.recall-left')).toContainText('Chloroplast');
   await page.getByRole('button', { name: 'Hide it and rewrite' }).click();
   await expect(page.getByRole('heading', { name: 'Write the 2 you left out' })).toBeVisible();
   await page.getByLabel('Everything you remember').fill('Stomata are pores. The chloroplast is the organelle.');

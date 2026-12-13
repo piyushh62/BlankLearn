@@ -48,7 +48,10 @@ test('a card missed today is due when the learner returns, and clears when revie
   await expect(dueToday(page)).toHaveText('0');
 
   // Two days later the missed cloze card is due everywhere it is counted.
+  // Reload: a returning learner loads the app fresh (the sidebar due total
+  // is computed when the shell mounts).
   await page.clock.setSystemTime(new Date(Date.now() + 2 * DAY_MS));
+  await page.reload();
   await page.goto(`/${setHash(setId)}`);
   await expect(page.getByRole('button', { name: 'Review due (1)' })).toBeVisible();
   await expect(dueToday(page)).toHaveText('1');
