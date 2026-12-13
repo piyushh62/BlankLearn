@@ -20,7 +20,6 @@ function props(context = 200_000) {
     onAiChange: () => {},
     onManage: () => {},
     onPrivacy: () => {},
-    onCreate: () => {},
     onCreateSet: () => {},
     onAddCards: () => {},
     onClose: () => {},

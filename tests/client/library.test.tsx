@@ -47,7 +47,7 @@ function setup(overrides: Partial<LibraryPageProps> = {}) {
     onOpenDeck: vi.fn(),
     onNewNote: vi.fn(),
     onNewSet: vi.fn(),
-    onMakeWithAi: vi.fn(),
+    onAskAi: vi.fn(),
     onReview: vi.fn(),
     onTrySample: vi.fn(),
     onMoveSets: vi.fn(),
@@ -466,8 +466,8 @@ describe('new menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Note' }));
     expect(props.onNewNote).toHaveBeenCalledWith(biology.id);
     fireEvent.click(screen.getByRole('button', { name: /New/ }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Make with AI' }));
-    expect(props.onMakeWithAi).toHaveBeenCalledWith(biology.id);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ask AI' }));
+    expect(props.onAskAi).toHaveBeenCalledWith(biology.id);
   });
 
   it('makes a folder from its inline field on Enter', () => {

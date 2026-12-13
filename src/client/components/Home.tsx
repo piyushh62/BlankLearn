@@ -30,7 +30,6 @@ type Props = {
   onMakeSet: (folderId: string | null) => Promise<void>;
   onSaveNote: (folderId: string | null) => void;
   onNewNote: () => void;
-  onMakeWithAi: () => void;
   onAsk: () => void;
   onImport: () => void;
   onOpenSet: (id: string) => void;
@@ -119,7 +118,6 @@ export default function Home(props: Props) {
 
   const starts: Array<{ icon: IconName; color: string; label: string; hint: string; run: () => void }> = [
     { icon: 'note', color: 'c-cobalt', label: 'New note', hint: 'Write it down, keep it', run: props.onNewNote },
-    { icon: 'create', color: 'c-violet', label: 'Make with AI', hint: 'Notes, cards and a quiz', run: props.onMakeWithAi },
     { icon: 'ask', color: 'c-mint', label: 'Ask AI', hint: 'Chat about anything', run: props.onAsk },
     { icon: 'library', color: 'c-amber', label: 'Import cards', hint: 'Quizlet, Anki or a sheet', run: props.onImport }
   ];

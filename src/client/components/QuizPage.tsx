@@ -23,8 +23,8 @@ type Props = {
   onBack: () => void;
   onDeleted: (quiz: Quiz) => void;
   onAsk?: (question: string, context?: AskContext) => void;
-  /** Open Make with AI with this quiz as the source. Always offered: without a connection the form shows how to connect one. */
-  onMakeWithAi?: (quiz: Quiz) => void;
+  /** Open Ask AI with this quiz attached and the make choices up. Always offered: without a connection the connect form shows. */
+  onAskMake?: (quiz: Quiz) => void;
   showToast: (t: ToastValue) => void;
 };
 
@@ -44,7 +44,7 @@ const pct = (correct: number, total: number) => (total ? Math.round((correct / t
  * checking at the end), the right answer tracked through each shuffle, the
  * missed ones to retry, and finished sittings recorded as best and last.
  */
-export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onMakeWithAi, showToast }: Props) {
+export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, showToast }: Props) {
   const quizzes = quizStore.useAll();
   const quiz = quizzes.find((q) => q.id === quizId) ?? null;
 
@@ -370,9 +370,9 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onMakeWithA
             <button type="button" className="btn btn-link" onClick={downloadCsv}>
               Download .csv
             </button>
-            {onMakeWithAi && (
-              <button type="button" className="btn btn-link" onClick={() => onMakeWithAi(quiz)}>
-                Make with AI
+            {onAskMake && (
+              <button type="button" className="btn btn-link" onClick={() => onAskMake(quiz)}>
+                Make more with Ask AI
               </button>
             )}
             <button type="button" className="btn btn-link" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">

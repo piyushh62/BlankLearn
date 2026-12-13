@@ -246,7 +246,7 @@ describe('BlankLearn App flow', () => {
     expect(screen.queryByText('Blank density')).toBeNull();
     // Nothing to configure before there are blanks.
     expect(screen.queryByRole('radiogroup', { name: 'Difficulty' })).toBeNull();
-    expect(screen.getByRole('navigation', { name: 'Main' }).textContent).toMatch(/^HomeLibraryAsk AIMake with AIReviewProgress$/);
+    expect(screen.getByRole('navigation', { name: 'Main' }).textContent).toMatch(/^HomeLibraryAsk AIReviewProgress$/);
     // With no history there is no "pick up" list, only the sample bar.
     expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
 
@@ -844,7 +844,7 @@ describe('links to deleted sets', () => {
     expect(history.length).toBe(entries);
   });
 
-  it('rewrites the old #/chat address in place when Back lands on it', async () => {
+  it('rewrites the old #/chat and #/create addresses to Ask AI in place when Back lands on them', async () => {
     installFetch();
     history.replaceState(null, '', '/');
     render(<App />);
@@ -852,8 +852,8 @@ describe('links to deleted sets', () => {
     // Arrive at the old spelling the way Back does.
     history.pushState(null, '', '/#/chat');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await waitFor(() => expect(document.title).toBe('Make with AI · BlankLearn'));
-    await waitFor(() => expect(window.location.hash).toBe('#/create'));
+    await waitFor(() => expect(document.title).toBe('Ask AI · BlankLearn'));
+    await waitFor(() => expect(window.location.hash).toBe('#/ask'));
     // Rewritten in place: the entry count is the one push we made, not a push more.
     const entries = history.length;
     history.pushState(null, '', '/#/');
@@ -861,7 +861,7 @@ describe('links to deleted sets', () => {
     expect(await screen.findByRole('heading', { name: /^(Home|What are you studying\?)$/ })).toBeTruthy();
     history.pushState(null, '', '/#/chat');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    await waitFor(() => expect(window.location.hash).toBe('#/create'));
+    await waitFor(() => expect(window.location.hash).toBe('#/ask'));
     expect(history.length).toBe(entries + 2);
   });
 });

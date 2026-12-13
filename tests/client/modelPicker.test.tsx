@@ -75,7 +75,6 @@ describe('model picker', () => {
       onAiChange,
       onManage: () => {},
       onPrivacy: () => {},
-      onCreate: () => {},
       onCreateSet: () => {},
       onAddCards: () => {},
       onClose: () => {},

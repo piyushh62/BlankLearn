@@ -99,12 +99,11 @@ test('the phone bar has five tabs, an AI sheet and a More sheet', async ({ page 
   await expect(nav.getByRole('button', { name: 'Make with AI' })).toHaveCount(0);
   await expect(nav.getByRole('button', { name: 'Progress' })).toHaveCount(0);
 
-  // The AI sheet offers both AI destinations; Escape closes it and focus returns.
+  // The AI sheet offers the one AI destination; Escape closes it and focus returns.
   const aiTab = nav.getByRole('button', { name: 'AI', exact: true });
   await aiTab.click();
   const aiSheet = page.getByRole('dialog', { name: 'AI' });
   await expect(aiSheet).toBeVisible();
-  await expect(aiSheet.getByRole('button', { name: 'Make with AI' })).toBeVisible();
   await expect(aiSheet.getByRole('button', { name: 'Ask AI' })).toBeVisible();
   await expect(aiTab).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');

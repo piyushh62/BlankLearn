@@ -25,7 +25,8 @@ import {
   type AiReference
 } from '../../src/client/ai/references';
 import { blobToChatPart } from '../../src/client/ai/chatImages';
-import { createPrompt, makeJsonSchema, parseCreate, parseMakeReply } from '../../src/client/ai/create';
+import { parseCreate } from '../../src/client/ai/create';
+import { quickMakePrompt } from '../../src/client/ai/chat';
 import type { AgentTurn, ChatImagePart } from '../../src/client/ai/providers';
 
 const part: ChatImagePart = { mime: 'image/png', data: 'aGVsbG8=' };
@@ -145,30 +146,9 @@ describe('transcripts become editable notes', () => {
     expect(transcriptNoteMarkdown('Lecture\n3', '')).toBe('# Lecture 3 — transcript\n');
   });
 
-  it('lifts a Markdown transcript block out of the study notes', () => {
-    const parsed = parseMakeReply(
-      '```transcript\nMitochondria makes ATP.\n```\n\n# Cells\n\nStudy notes here.\n\n```cards\nMitochondria | makes ATP\n```\n'
-    );
-    expect(parsed.transcript).toBe('Mitochondria makes ATP.');
-    expect(parsed.notes).toContain('Study notes here.');
-    expect(parsed.notes).not.toContain('transcript');
-    expect(parsed.cards).toEqual([{ term: 'Mitochondria', definition: 'makes ATP' }]);
-  });
-
-  it('reads a transcript string from a structured reply', () => {
-    const parsed = parseMakeReply(JSON.stringify({ notes: '# Cells', transcript: 'Spoken words.', cards: [], quiz: null }));
-    expect(parsed.transcript).toBe('Spoken words.');
-    expect(parsed.notes).toBe('# Cells');
-  });
-
-  it('asks for the transcript only when an audio or video source is attached', () => {
-    const refs: AiReference[] = [audio()];
-    expect(createPrompt({ count: 20, topic: '', parts: ['notes'], references: refs }, 'json')).toContain('"transcript" string');
-    expect(createPrompt({ count: 20, topic: '', parts: ['notes'], references: refs }, 'markdown')).toContain('```transcript block');
-    expect(createPrompt({ count: 20, topic: '', parts: ['notes'] }, 'json')).not.toContain('transcript');
-    const schema = makeJsonSchema(['notes'], { transcript: true }).schema as { properties: object; required: string[] };
-    expect(schema.required).toContain('transcript');
-    expect(makeJsonSchema(['notes']).schema).not.toHaveProperty('transcript');
+  it('quick-make prompts never ask for a transcript on their own', () => {
+    expect(quickMakePrompt('everything', true, '')).not.toContain('transcript');
+    expect(quickMakePrompt('notes', true, '')).not.toContain('transcript');
   });
 
   it('gives Ask AI one-go words for a source attached without a question', () => {

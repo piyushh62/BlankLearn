@@ -6,7 +6,9 @@ import {
   CONVERSATIONS_KEY,
   LEGACY_CHAT_KEY,
   conversationToMarkdown,
+  conversationFromCreation,
   loadConversations,
+  migrateCreations,
   newConversation,
   parseConversations,
   saveConversations,
@@ -167,5 +169,61 @@ describe('recent creations', () => {
     const one = { id: 'k1', title: 'One', createdAt: 1, updatedAt: 1, state: { kind: 'flashcards' as const, count: 20, topic: 'a', setId: null, turns: [] } };
     saveCreations([one]);
     expect(JSON.parse(buildFullBackup()).entries[CREATIONS_KEY]).toContain('One');
+  });
+});
+
+describe('saved creations migrate into Ask AI chats', () => {
+  const creation = (turns: Array<{ role: 'user' | 'assistant'; content: string }>, over: object = {}) => ({
+    id: 'k9',
+    title: 'Cells',
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_005_000,
+    state: { kind: 'complete' as const, count: 20, topic: 'cells', setId: null, turns },
+    ...over
+  });
+
+  it('keeps the turns, with saveable cards blocks intact', () => {
+    const chat = conversationFromCreation(
+      creation([
+        { role: 'user', content: 'Make notes and cards about cells' },
+        { role: 'assistant', content: '# Cells\n\n```cards\nMitochondria | makes ATP\n```' }
+      ])
+    );
+    expect(chat.title).toBe('Made with AI: Cells');
+    expect(chat.id).toMatch(/^made-/);
+    expect(chat.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(chat.messages[1]!.content).toContain('```cards\nMitochondria | makes ATP');
+    expect(chat.updatedAt).toBeGreaterThanOrEqual(chat.messages[1]!.at);
+  });
+
+  it('lays a structured JSON reply out with cards, quiz and transcript readable', () => {
+    const reply = JSON.stringify({
+      transcript: 'Spoken words.',
+      notes: '# Cells',
+      cards: [{ term: 'ATP', definition: 'energy' }],
+      quiz: { title: 'Cells', questions: [{ prompt: 'Makes ATP?', choices: ['Mitochondria', 'Nucleus'], answer: 0, why: 'It makes ATP.' }] },
+      tricks: 'ATP: A Tiny Powerhouse'
+    });
+    const chat = conversationFromCreation(creation([{ role: 'assistant', content: reply }]));
+    const text = chat.messages[0]!.content;
+    expect(text).toContain('Spoken words.');
+    expect(text).toContain('# Cells');
+    expect(text).toContain('```cards\nATP | energy');
+    expect(text).toContain('```quiz');
+    expect(text).toContain('A Tiny Powerhouse');
+    expect(text).not.toContain('"transcript"');
+  });
+
+  it('migrates once: a second run adds nothing and the chats survive a save round trip', () => {
+    const existing = [conversation()];
+    const creations = [creation([{ role: 'user', content: 'hi' }])];
+    const once = migrateCreations(existing, creations);
+    expect(once).toHaveLength(2);
+    const twice = migrateCreations(once, creations);
+    expect(twice).toHaveLength(2);
+    expect(saveConversations(twice).ok).toBe(true);
+    expect(loadConversations().some((c) => c.id === once.find((c) => c.title.startsWith('Made with AI'))!.id)).toBe(true);
+    // Empty input is a no-op in content.
+    expect(migrateCreations(existing, [])).toEqual(existing);
   });
 });

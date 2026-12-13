@@ -30,7 +30,6 @@ function sidebarProps(overrides: Partial<SidebarProps> = {}): SidebarProps {
     newNote: vi.fn(),
     newDeck: vi.fn(),
     newSet: vi.fn(),
-    openCreate: vi.fn(),
     newFolder: vi.fn(),
     notes: [],
     quizzes: [],
@@ -119,20 +118,20 @@ describe('the phone bottom bar', () => {
     expect(within(nav).queryByRole('button', { name: 'Make with AI' })).toBeNull();
     expect(within(nav).queryByRole('button', { name: 'Progress' })).toBeNull();
 
-    // The AI sheet offers both AI destinations.
+    // The AI sheet offers the one AI destination.
     const aiTab = within(nav).getByRole('button', { name: 'AI' });
     fireEvent.click(aiTab);
     const aiSheet = screen.getByRole('dialog', { name: 'AI' });
     expect(aiTab.getAttribute('aria-expanded')).toBe('true');
-    expect(within(aiSheet).getByRole('button', { name: 'Make with AI' })).toBeTruthy();
+    expect(within(aiSheet).queryByRole('button', { name: 'Make with AI' })).toBeNull();
     expect(within(aiSheet).getByRole('button', { name: 'Ask AI' })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(within(aiSheet).getByRole('button', { name: 'Make with AI' })));
+    await waitFor(() => expect(document.activeElement).toBe(within(aiSheet).getByRole('button', { name: 'Ask AI' })));
     // Tab wraps inside the sheet instead of leaving it.
     (within(aiSheet).getByRole('button', { name: 'Close' }) as HTMLElement).focus();
     fireEvent.keyDown(within(aiSheet).getByRole('button', { name: 'Close' }), { key: 'Tab' });
-    expect(document.activeElement).toBe(within(aiSheet).getByRole('button', { name: 'Make with AI' }));
+    expect(document.activeElement).toBe(within(aiSheet).getByRole('button', { name: 'Ask AI' }));
     // Escape closes and focus returns to the AI tab.
-    fireEvent.keyDown(within(aiSheet).getByRole('button', { name: 'Make with AI' }), { key: 'Escape' });
+    fireEvent.keyDown(within(aiSheet).getByRole('button', { name: 'Ask AI' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(aiTab);
 

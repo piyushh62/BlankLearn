@@ -66,7 +66,7 @@ export type LibraryPageProps = {
   /** Start a blank presentation; absent where the screen does not offer it. */
   onNewDeck?: (folderId: string | null) => void;
   onNewSet: (folderId: string | null) => void;
-  onMakeWithAi: (folderId: string | null) => void;
+  onAskAi: (folderId: string | null) => void;
   onReview: () => void;
   onTrySample: () => void;
   onMoveSets: (ids: readonly string[], folderId: string | null) => void;
@@ -608,7 +608,7 @@ export default function LibraryPage(props: LibraryPageProps) {
         setNewFolderName('');
       }
     ],
-    ['Make with AI', () => props.onMakeWithAi(currentId)],
+    ['Ask AI', () => props.onAskAi(currentId)],
     ['Import', () => props.onImportOpen(true)]
   ];
 

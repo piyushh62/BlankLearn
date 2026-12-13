@@ -15,10 +15,12 @@
  *   mock-visuals  a slow stream with a diagram, a chart, a graph and a progress view
  *   mock-design   a slide deck (one slide with a graph), a poster and a concept map
  *   mock-omni     hears audio: replies with the clips the last message carried
- *   mock-create   complete-set notes (-repair: bad then good, -bad: always bad,
- *                 -fenced: good notes wrapped in a ```markdown fence)
- *   mock-create-everything structured JSON with every Make part (notes, cards,
- *                 quiz, slides with a plot, tricks) in one reply
+ *   mock-make     quick-make Everything: create_study_packs (folder, note,
+ *                 cards, quiz, memory tricks in the note), then
+ *                 create_presentation, then text
+ *   mock-vision-create / google/gemini-mock-create / mock-omni-create
+ *                 a Markdown make reply (notes, cards and quiz blocks, plus
+ *                 a transcript block when speech or a video link came in)
  *   mock-401      401 with the request's key in the message
  *   mock-429      429 rate limit
  *   mock-memory a memory add tool call, then text
@@ -55,6 +57,7 @@ const MODELS = [
   { id: 'mock-chatux', object: 'model', owned_by: 'blanklearn-tests', tools: true },
   { id: 'mock-chatux-slow', object: 'model', owned_by: 'blanklearn-tests', tools: true },
   { id: 'mock-pack', object: 'model', owned_by: 'blanklearn-tests', tools: true },
+  { id: 'mock-make', object: 'model', owned_by: 'blanklearn-tests', tools: true },
   { id: 'mock-delay', object: 'model', owned_by: 'blanklearn-tests', tools: false },
   { id: 'mock-malformed', object: 'model', owned_by: 'blanklearn-tests' },
   { id: 'mock-visuals', object: 'model', owned_by: 'blanklearn-tests', tools: false },
@@ -65,14 +68,13 @@ const MODELS = [
   { id: 'mock-401', object: 'model', owned_by: 'blanklearn-tests' },
   { id: 'mock-429', object: 'model', owned_by: 'blanklearn-tests' },
   { id: 'mock-memory', object: 'model', owned_by: 'blanklearn-tests', tools: true },
-  // Source models for issue #294 (structured, so Make with AI asks for JSON): a vision model,
-  // a Gemini model routed like an aggregator id (takes a video_url part), and an audio model.
-  { id: 'mock-vision-create', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true },
-  { id: 'google/gemini-mock-create', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true },
-  { id: 'mock-omni-create', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true },
+  // Source models for issue #294: a vision model, a Gemini model routed like
+  // an aggregator id (takes a video_url part), and an audio model.
+  { id: 'mock-vision-create', object: 'model', owned_by: 'blanklearn-tests', tools: false },
+  { id: 'google/gemini-mock-create', object: 'model', owned_by: 'blanklearn-tests', tools: false },
+  { id: 'mock-omni-create', object: 'model', owned_by: 'blanklearn-tests', tools: false },
   { id: 'mock-citations', object: 'model', owned_by: 'blanklearn-tests', tools: false },
-  { id: 'mock-rubric', object: 'model', owned_by: 'blanklearn-tests' },
-  { id: 'mock-create-everything', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true }
+  { id: 'mock-rubric', object: 'model', owned_by: 'blanklearn-tests' }
 ];
 
 function cors(res: ServerResponse) {
@@ -120,7 +122,7 @@ const textChunks = () => ['data: {"choices":[{"index":0,"delta":{"content":"Mock
 
 const CREATE_NOTES = '# Cells\n\n- **Mitochondria**: makes ATP\n- **Ribosome**: makes proteins\n- **Nucleus**: holds DNA\n';
 
-/** One structured Make reply with every part, for the browser test that opens the result in every study mode. */
+/** The pack `mock-make` saves with tools: notes with memory tricks, cards, a quiz, and a presentation with a plot. */
 const EVERYTHING_REPLY = {
   notes: '# Energy basics\n\n**Kinetic energy** is the energy of a moving object. It grows with the **square of the speed**.\n\n**Potential energy** is stored energy from position.\n',
   cards: [
@@ -159,7 +161,6 @@ const EVERYTHING_REPLY = {
   },
   tricks: 'Picture a bowling ball rolling faster and faster: mass is the heavy ball, speed squared is how fast it rolls.'
 };
-const EMPTY_NOTES = '# Empty\n\nThis page has no facts yet.\n';
 
 /** Stream one text reply as OpenAI-compatible SSE chunks. */
 function textChunksFor(text: string): string[] {
@@ -369,41 +370,6 @@ export function startMockAiServer({ port = 0 }: { port?: number } = {}): Promise
         res.on('close', () => clearTimeout(timer));
         return;
       }
-      if (model === 'mock-create' || model === 'mock-create-repair' || model === 'mock-create-bad') {
-        sseHead(res);
-        const seen = requests.filter((request) => request.body?.model === model).length;
-        const text = model === 'mock-create' || (model === 'mock-create-repair' && seen > 1) ? CREATE_NOTES : EMPTY_NOTES;
-        sendChunks(res, textChunksFor(text), 2);
-        return;
-      }
-      if (model === 'mock-create-fenced') {
-        sseHead(res);
-        sendChunks(res, textChunksFor(`\`\`\`markdown\n${CREATE_NOTES}\`\`\`\n`), 2);
-        return;
-      }
-      if (model === 'mock-create-json') {
-        sseHead(res);
-        sendChunks(
-          res,
-          textChunksFor(
-            JSON.stringify({
-              notes: CREATE_NOTES,
-              cards: [
-                { term: 'Mitochondria', definition: 'makes ATP' },
-                { term: 'Ribosome', definition: 'makes proteins' }
-              ],
-              quiz: { title: 'Cells', questions: [{ prompt: 'What makes ATP?', choices: ['Mitochondria', 'Nucleus'], answer: 0, why: 'Mitochondria makes ATP.' }] }
-            })
-          ),
-          2
-        );
-        return;
-      }
-      if (model === 'mock-create-everything') {
-        sseHead(res);
-        sendChunks(res, textChunksFor(JSON.stringify(EVERYTHING_REPLY)), 2);
-        return;
-      }
       if (model === 'mock-empty') {
         sseHead(res);
         sendChunks(res, textChunksFor(''), 2);
@@ -447,21 +413,27 @@ export function startMockAiServer({ port = 0 }: { port?: number } = {}): Promise
         return;
       }
       if (model === 'mock-vision-create' || model === 'google/gemini-mock-create' || model === 'mock-omni-create') {
-        // One-go Make from a picture, clip or video link: full JSON parts, plus a transcript when speech came in.
+        // One-go make from a picture, clip or video link, as a chat reply:
+        // notes with cards and quiz blocks, plus a transcript block when speech came in.
         const wire = JSON.stringify(body.messages ?? []);
-        const reply = {
-          notes: CREATE_NOTES,
-          cards: [{ front: 'What makes ATP?', back: 'Mitochondria.' }],
-          quiz: {
+        const hasSpeech = wire.includes('input_audio') || wire.includes('video_url');
+        const text = [
+          ...(hasSpeech ? ['```transcript\nMitochondria makes ATP. Ribosomes make proteins.\n```', ''] : []),
+          CREATE_NOTES.trim(),
+          '',
+          '```cards',
+          'What makes ATP? | Mitochondria.',
+          '```',
+          '',
+          '```quiz',
+          JSON.stringify({
             title: 'Cells',
-            questions: [{ question: 'What makes ATP?', choices: ['Mitochondria', 'Ribosome'], answerIndex: 0, explanation: 'Mitochondria makes ATP.' }]
-          },
-          ...(wire.includes('input_audio') || wire.includes('video_url')
-            ? { transcript: 'Mitochondria makes ATP. Ribosomes make proteins.' }
-            : {})
-        };
+            questions: [{ prompt: 'What makes ATP?', choices: ['Mitochondria', 'Ribosome'], answer: 0, why: 'Mitochondria makes ATP.' }]
+          }),
+          '```'
+        ].join('\n');
         sseHead(res);
-        sendChunks(res, textChunksFor(JSON.stringify(reply)), 2);
+        sendChunks(res, textChunksFor(text), 2);
         return;
       }
       if (model === 'mock-malformed') {
@@ -525,6 +497,56 @@ export function startMockAiServer({ port = 0 }: { port?: number } = {}): Promise
           return;
         }
         sendChunks(res, textChunksFor(PACK.reply), 2);
+        return;
+      }
+      if (model === 'mock-make') {
+        sseHead(res);
+        const messages = Array.isArray(body.messages) ? body.messages : [];
+        const results = messages.filter(
+          (m) => Boolean(m) && typeof m === 'object' && (m as { role?: unknown }).role === 'tool'
+        ) as Array<Record<string, unknown>>;
+        if (!results.length) {
+          sendChunks(
+            res,
+            toolCallChunks([
+              {
+                id: 'call_make_packs',
+                name: 'create_study_packs',
+                args: {
+                  packs: [
+                    {
+                      folder: { name: 'Energy basics' },
+                      note: { title: 'Energy basics notes', markdown: `${EVERYTHING_REPLY.notes}\n\n## Memory tricks\n\n${EVERYTHING_REPLY.tricks}\n` },
+                      set: { title: 'Energy basics cards', cards: EVERYTHING_REPLY.cards },
+                      quiz: EVERYTHING_REPLY.quiz
+                    }
+                  ]
+                }
+              }
+            ]),
+            2
+          );
+          return;
+        }
+        if (results.length === 1) {
+          sendChunks(
+            res,
+            toolCallChunks([
+              {
+                id: 'call_make_deck',
+                name: 'create_presentation',
+                args: { title: 'Energy basics slides', theme: EVERYTHING_REPLY.slides.theme, slides: EVERYTHING_REPLY.slides.slides }
+              }
+            ]),
+            2
+          );
+          return;
+        }
+        sendChunks(
+          res,
+          textChunksFor('Made everything about energy basics: notes, flashcards and a quiz saved together in the Energy basics folder, plus a presentation.'),
+          2
+        );
         return;
       }
       if (model === 'mock-chatux' || model === 'mock-chatux-slow') {

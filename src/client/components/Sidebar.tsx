@@ -41,7 +41,6 @@ export interface SidebarProps {
   /** Start a blank presentation; absent where the screen does not offer it. */
   newDeck?: (folderId?: string | null) => void;
   newSet: () => void;
-  openCreate: (from?: { setId?: string | null; noteId?: string; folderId?: string | null }) => void;
   newFolder: (name: string, parentId?: string | null) => void;
   notes: readonly Note[];
   quizzes: readonly Quiz[];
@@ -55,7 +54,7 @@ export interface SidebarProps {
 
 /** The rail: brand, navigation and the open set's place in it, as App rendered it inline. */
 export default function Sidebar(props: SidebarProps) {
-  const { railOpen, setRailOpen, closeRailButtonRef, view, homeActive, iconRail, phoneBar = false, folders, itemId, recent, totalDue, reviewOpen, generationInput, quizTitle, showSet, blanksLength, answeredCount, apiOnline, theme, toggleTheme, newNote, newDeck, newSet, openCreate, newFolder, notes, quizzes, openSettings, setPaletteOpen, goTo, openReview, openFolder, openMode } = props;
+  const { railOpen, setRailOpen, closeRailButtonRef, view, homeActive, iconRail, phoneBar = false, folders, itemId, recent, totalDue, reviewOpen, generationInput, quizTitle, showSet, blanksLength, answeredCount, apiOnline, theme, toggleTheme, newNote, newDeck, newSet, newFolder, notes, quizzes, openSettings, setPaletteOpen, goTo, openReview, openFolder, openMode } = props;
 
   // Recent chats, as in most chat apps. The icon rail and phone bar have no room; Ask AI → History has them all.
   const chatIndex = useChatIndex(!iconRail);
@@ -182,7 +181,7 @@ export default function Sidebar(props: SidebarProps) {
                 <span aria-hidden="true">«</span>
               </button>
             </div>
-            <NewMenu onNote={() => newNote(view === 'folder' ? itemId : null)} onSet={newSet} onAi={() => openCreate({ folderId: view === 'folder' ? itemId : null })} onFolder={(name) => newFolder(name, view === 'folder' ? itemId : null)} onPresentation={newDeck ? () => newDeck(view === 'folder' ? itemId : null) : undefined} />
+            <NewMenu onNote={() => newNote(view === 'folder' ? itemId : null)} onSet={newSet} onFolder={(name) => newFolder(name, view === 'folder' ? itemId : null)} onPresentation={newDeck ? () => newDeck(view === 'folder' ? itemId : null) : undefined} />
             <button
               type="button"
               className="rail-search"
@@ -217,7 +216,6 @@ export default function Sidebar(props: SidebarProps) {
                 </button>
               ))}
             {!phoneBar && navButton('ask', 'ask', 'Ask AI', 'Ask AI')}
-            {!phoneBar && navButton('create', 'create', 'Make with AI', 'Make with AI', null, view === 'create', () => openCreate())}
             {navButton(
               'review',
               'review',
@@ -236,7 +234,7 @@ export default function Sidebar(props: SidebarProps) {
               <button
                 ref={aiTabRef}
                 type="button"
-                className={`nav-item phone-tab${view === 'ask' || view === 'create' ? ' is-active' : ''}`}
+                className={`nav-item phone-tab${view === 'ask' ? ' is-active' : ''}`}
                 aria-haspopup="dialog"
                 aria-expanded={sheet === 'ai'}
                 aria-controls={sheet === 'ai' ? 'phone-sheet' : undefined}
@@ -321,10 +319,6 @@ export default function Sidebar(props: SidebarProps) {
               <div ref={sheetRef} id="phone-sheet" className="phone-sheet" role="dialog" aria-modal="true" aria-label={sheet === 'ai' ? 'AI' : 'More'} onKeyDown={sheetKeys}>
                 {sheet === 'ai' ? (
                   <>
-                    <button type="button" data-sheet-item className="phone-sheet-item" aria-current={view === 'create' ? 'page' : undefined} onClick={sheetItem(() => openCreate())}>
-                      <NavIcon name="create" />
-                      <span>Make with AI</span>
-                    </button>
                     <button type="button" data-sheet-item className="phone-sheet-item" aria-current={view === 'ask' ? 'page' : undefined} onClick={sheetItem(() => goTo('ask'))}>
                       <NavIcon name="ask" />
                       <span>Ask AI</span>

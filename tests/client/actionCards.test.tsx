@@ -102,7 +102,6 @@ function props(tools: AppTools, confirmSaves = true) {
     onAiChange: () => {},
     onManage: () => {},
     onPrivacy: () => {},
-    onCreate: () => {},
     onCreateSet: () => {},
     onAddCards: () => {},
     onClose: () => {},

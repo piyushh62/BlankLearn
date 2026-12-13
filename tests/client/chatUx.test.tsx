@@ -244,7 +244,6 @@ describe('chat integration', () => {
         onAiChange={none}
         onManage={none}
         onPrivacy={none}
-        onCreate={none}
         onCreateSet={none}
         onAddCards={none}
         onClose={none}

@@ -686,7 +686,7 @@ const checkAbort = (context: ToolContext) => {
 const createStudyPacks: RegisteredTool<{ packs: StudyPack[] }> = {
   name: 'create_study_packs',
   description:
-    'Create several complete study packs in one call. Use this for multi-part jobs such as one folder per chapter: each pack can make or reuse one folder and save a note, a flashcard set and a quiz into it. Prefer this over many separate create_folder/create_note/create_set/create_quiz calls. Nothing deletes or overwrites.',
+    'Create several complete study packs in one call. Use this for multi-part jobs such as one folder per chapter: each pack can make or reuse one folder and save a note, a flashcard set and a quiz into it. Prefer this over many separate create_folder/create_note/create_set/create_quiz calls. Cards must work in every study mode: short distinct terms, self-contained definitions under 25 words. Nothing deletes or overwrites.',
   schema: {
     type: 'object',
     properties: {

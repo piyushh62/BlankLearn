@@ -37,7 +37,7 @@ export type NotePageProps = {
   onAsk?: (note: Note) => void;
   onQuiz?: (note: Note) => void;
   onTutor?: (note: Note) => void;
-  onMakeWithAi?: (note: Note) => void;
+  onAskMake?: (note: Note) => void;
   onDeleted: (note: Note) => void;
   showToast: (t: ToastValue) => void;
 };
@@ -54,7 +54,7 @@ const wordCount = (text: string): number => {
 };
 
 export default function NotePage(props: NotePageProps) {
-  const { noteId, sets, onBack, onMakeSet, onOpenSet, onAsk, onQuiz, onTutor, onMakeWithAi, onDeleted, showToast } = props;
+  const { noteId, sets, onBack, onMakeSet, onOpenSet, onAsk, onQuiz, onTutor, onAskMake, onDeleted, showToast } = props;
   const notes = noteStore.useAll();
   const note = notes.find((n) => n.id === noteId);
   // Local text mirrors the store while typing. It starts from the store (never
@@ -451,9 +451,9 @@ export default function NotePage(props: NotePageProps) {
             Audio overview
           </button>
         )}
-        {onMakeWithAi && (
-          <button type="button" className="btn btn-outline" onClick={() => onMakeWithAi(current())}>
-            Make with AI
+        {onAskMake && (
+          <button type="button" className="btn btn-outline" onClick={() => onAskMake(current())}>
+            Make more with Ask AI
           </button>
         )}
         <button type="button" className="btn btn-outline" onClick={() => void makePresentation()}>

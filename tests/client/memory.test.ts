@@ -167,7 +167,7 @@ describe('frozen snapshot and guidance', () => {
     expect(prompt).not.toContain('password='); // guidance names secrets to refuse, never stores one
   });
 
-  it('the base system prompt (Make with AI, recall, grading) carries no memory', () => {
+  it('the base system prompt (Ask AI makes, recall, grading) carries no memory', () => {
     expect(systemPrompt(null, [], true, true, true)).not.toContain('Exam on 12 June');
     expect(buildMemoryPrompt(state({ user: ['Exam on 12 June'] }), true)).toContain('Exam on 12 June');
   });
