@@ -472,7 +472,7 @@ function Question({ q, number, answer, result, onAnswer, onAsk }: QuestionProps)
                   >
                     <option value="">–</option>
                     {q.options.map((_o, j) => (
-                      <option key={j} value={j}>
+                      <option key={j} value={j} disabled={picks.some((p, k) => k !== i && p === j)}>
                         {LETTERS[j]}
                       </option>
                     ))}

@@ -245,6 +245,23 @@ describe('practice test matching availability', () => {
   });
 });
 
+describe('practice test matching answers', () => {
+  it('stops a matching letter being picked for two prompts at once', async () => {
+    installFetch();
+    render(<PracticeTest source={{ sourceMarkdown: NOTES }} cardCount={CARDS.length} onGraded={() => {}} />);
+    onlyTypes('Matching');
+    fireEvent.click(screen.getByRole('button', { name: 'Start test' }));
+    await screen.findByRole('button', { name: 'Submit' });
+    const first = screen.getAllByLabelText('Answer for item 1')[0] as HTMLSelectElement;
+    const second = screen.getAllByLabelText('Answer for item 2')[0] as HTMLSelectElement;
+    fireEvent.change(first, { target: { value: '0' } });
+    const taken = second.querySelector<HTMLOptionElement>('option[value="0"]');
+    expect(taken?.disabled).toBe(true);
+    // The prompt already holding that letter keeps it available.
+    expect(first.querySelector<HTMLOptionElement>('option[value="0"]')?.disabled).toBe(false);
+  });
+});
+
 describe('practice test retake', () => {
   it('retakes only the mismatched card from a partly wrong matching group', async () => {
     const calls = installFetch();
