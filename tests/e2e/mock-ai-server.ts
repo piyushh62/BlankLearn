@@ -24,6 +24,14 @@
  *   mock-memory a memory add tool call, then text
  *   mock-citations a cited answer: one quote in the seeded note, one invented
  *   mock-rubric strict rubric marks JSON for criteria c1 and c2
+ *   mock-robust-stringified create_quiz with questions (and each choices,
+ *                 answer) as JSON/numeric strings; must save first try
+ *   mock-robust-whole the whole create_quiz arguments double-encoded as one
+ *                 JSON string; must save first try
+ *   mock-robust-retry a create_quiz with a plain-string questions field
+ *                 (invalid), then the same 10 questions properly shaped
+ *   mock-robust-slow create_set, then a slow multi-chunk text reply, so a
+ *                 test can open the saved set while the reply still runs
  *
  * Run directly to use it from a browser e2e:
  *   npx tsx tests/e2e/mock-ai-server.ts --port 4319
@@ -72,7 +80,11 @@ const MODELS = [
   { id: 'mock-omni-create', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true },
   { id: 'mock-citations', object: 'model', owned_by: 'blanklearn-tests', tools: false },
   { id: 'mock-rubric', object: 'model', owned_by: 'blanklearn-tests' },
-  { id: 'mock-create-everything', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true }
+  { id: 'mock-create-everything', object: 'model', owned_by: 'blanklearn-tests', tools: false, structured: true },
+  { id: 'mock-robust-stringified', object: 'model', owned_by: 'blanklearn-tests', tools: true },
+  { id: 'mock-robust-whole', object: 'model', owned_by: 'blanklearn-tests', tools: true },
+  { id: 'mock-robust-retry', object: 'model', owned_by: 'blanklearn-tests', tools: true },
+  { id: 'mock-robust-slow', object: 'model', owned_by: 'blanklearn-tests', tools: true }
 ];
 
 function cors(res: ServerResponse) {
@@ -279,6 +291,34 @@ export const PACK = {
   quizQuestions: [{ prompt: 'What makes ATP?', choices: ['Mitochondria', 'Nucleus'], answer: 0, why: 'Mitochondria makes ATP.' }],
   reply: 'Your pack is ready.'
 } as const;
+
+/** Ten spelling questions for the robustness scenarios: the real-world trigger sent 10 and the app must save all 10. */
+export const ROBUST_QUESTIONS = [
+  { prompt: 'Which is spelt right?', choices: ['separate', 'seperate'], answer: 0, why: 'Separate has an "a" in the middle.' },
+  { prompt: 'Which is spelt right?', choices: ['occured', 'occurred'], answer: 1, why: 'Occurred doubles the r.' },
+  { prompt: 'Which is spelt right?', choices: ['neccessary', 'necessary'], answer: 1, why: 'Necessary has one c and two s letters.' },
+  { prompt: 'Which is spelt right?', choices: ['definately', 'definitely'], answer: 1, why: 'Definitely ends in -itely.' },
+  { prompt: 'Which is spelt right?', choices: ['accommodate', 'accomodate'], answer: 0, why: 'Accommodate has double c and double m.' },
+  { prompt: 'Which is spelt right?', choices: ['goverment', 'government'], answer: 1, why: 'Government keeps the n.' },
+  { prompt: 'Which is spelt right?', choices: ['enviroment', 'environment'], answer: 1, why: 'Environment ends in -ment with an n.' },
+  { prompt: 'Which is spelt right?', choices: ['untill', 'until'], answer: 1, why: 'Until has one l at the end.' },
+  { prompt: 'Which is spelt right?', choices: ['wich', 'which'], answer: 1, why: 'Which keeps the h after w.' },
+  { prompt: 'Which is spelt right?', choices: ['beleive', 'believe'], answer: 1, why: 'Believe is i before e, after l.' }
+] as const;
+
+/** Like toolCallChunks, but the wire arguments are the raw string given (for double-encoded arguments). */
+function toolCallRawChunks(calls: ReadonlyArray<{ id: string; name: string; rawArguments: string }>): string[] {
+  return [
+    ...calls.map((call, index) =>
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index, id: call.id, type: 'function', function: { name: call.name, arguments: call.rawArguments } }] } }] })}\n\n`
+    ),
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`,
+    'data: [DONE]\n\n'
+  ];
+}
+
+/** One text delta SSE chunk, for multi-part slow replies. */
+const textDelta = (content: string) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`;
 
 /** The folder id out of a tool-result message's JSON content, or null. */
 function toolResultId(message: unknown): string | null {
@@ -612,6 +652,84 @@ export function startMockAiServer({ port = 0 }: { port?: number } = {}): Promise
             })
           ),
           2
+        );
+        return;
+      }
+      if (model === 'mock-robust-stringified' || model === 'mock-robust-whole' || model === 'mock-robust-retry' || model === 'mock-robust-slow') {
+        sseHead(res);
+        const messages = Array.isArray(body.messages) ? body.messages : [];
+        const toolResults = messages.filter(
+          (m) => Boolean(m) && typeof m === 'object' && (m as { role?: unknown }).role === 'tool'
+        ) as Array<Record<string, unknown>>;
+
+        if (model === 'mock-robust-stringified') {
+          if (!toolResults.length) {
+            // The shape some providers send: questions as one JSON string, and
+            // inside it each choices as a JSON string and each answer numeric text.
+            const questions = ROBUST_QUESTIONS.map((q) => ({ prompt: q.prompt, choices: JSON.stringify(q.choices), answer: String(q.answer), why: q.why }));
+            sendChunks(res, toolCallChunks([{ id: 'call_robust_stringified', name: 'create_quiz', args: { title: 'Spelling check', questions: JSON.stringify(questions) } }]), 2);
+            return;
+          }
+          sendChunks(res, textChunksFor('Saved your spelling quiz with 10 questions.'), 2);
+          return;
+        }
+
+        if (model === 'mock-robust-whole') {
+          if (!toolResults.length) {
+            // The whole arguments object arrives as one JSON-encoded string
+            // (double-encoded on the wire), a shape prepareCall must unwrap.
+            const whole = JSON.stringify({ title: 'Whole args quiz', questions: ROBUST_QUESTIONS });
+            sendChunks(res, toolCallRawChunks([{ id: 'call_robust_whole', name: 'create_quiz', rawArguments: JSON.stringify(whole) }]), 2);
+            return;
+          }
+          sendChunks(res, textChunksFor('Saved your whole-args quiz with 10 questions.'), 2);
+          return;
+        }
+
+        if (model === 'mock-robust-retry') {
+          if (!toolResults.length) {
+            // Invalid on purpose: a plain string where the questions array belongs.
+            sendChunks(res, toolCallChunks([{ id: 'call_robust_invalid', name: 'create_quiz', args: { title: 'Spelling retry quiz', questions: 'ten spelling questions' } }]), 2);
+            return;
+          }
+          if (toolResults.length === 1) {
+            // Whatever shape complaint came back, resend the same 10 questions properly shaped.
+            sendChunks(
+              res,
+              toolCallChunks([{ id: 'call_robust_fixed', name: 'create_quiz', args: { title: 'Spelling retry quiz', questions: [...ROBUST_QUESTIONS] } }]),
+              2
+            );
+            return;
+          }
+          sendChunks(res, textChunksFor('Fixed the shape and saved all 10 questions.'), 2);
+          return;
+        }
+
+        // mock-robust-slow: save a set, then write slowly in spaced chunks.
+        if (!toolResults.length) {
+          sendChunks(
+            res,
+            toolCallChunks([
+              {
+                id: 'call_robust_slow_set',
+                name: 'create_set',
+                args: {
+                  title: 'Slow reply set',
+                  cards: [
+                    { term: 'Mitochondria', definition: 'makes ATP' },
+                    { term: 'Ribosome', definition: 'makes proteins' }
+                  ]
+                }
+              }
+            ]),
+            2
+          );
+          return;
+        }
+        sendChunks(
+          res,
+          [textDelta('Set saved. Still writing '), textDelta('the explanation for you — '), textDelta('opening it should not stop this reply. '), textDelta('All done now.'), 'data: [DONE]\n\n'],
+          900
         );
         return;
       }
