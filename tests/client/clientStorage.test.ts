@@ -788,3 +788,361 @@ describe('library epoch (D2) and oversize markers (D3)', () => {
     await restarted.flushClientStorage();
   }, 30_000);
 });
+
+describe('mergeStoredText session merges per blank (D1)', () => {
+  // The IndexedDB path merges the same session JSON the localStorage path
+  // merges in storage.ts; D1 requires the same per-set, per-blank rule there.
+  const sessText = (answers: Record<string, string>, answersBySet: Record<string, unknown>) =>
+    JSON.stringify({ version: 1, sourceMarkdown: 'notes', difficulty: 45, answers, answersBySet, draftMarkdown: '', grade: null, retryBlankIds: [] });
+  const setEntry = (answers: Record<string, string>, blanks: unknown[] = []) => ({ answers, blanks });
+  const merged = (base: string, current: string, next: string) => JSON.parse(mergeStoredText(base, current, next));
+
+  it('keeps both tabs’ edits to different blanks of the same set', () => {
+    const base = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'A-one', B2: 'two' }) });
+    const next = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'B-two' }) });
+    expect(merged(base, current, next).answersBySet.set000001.answers).toEqual({ B1: 'A-one', B2: 'B-two' });
+  });
+
+  it('keeps both tabs’ edits to different blanks of the open session', () => {
+    const base = sessText({ B1: 'one', B2: 'two' }, {});
+    const current = sessText({ B1: 'A-one', B2: 'two' }, {});
+    const next = sessText({ B1: 'one', B2: 'B-two' }, {});
+    expect(merged(base, current, next).answers).toEqual({ B1: 'A-one', B2: 'B-two' });
+  });
+
+  it('lets this write win a blank both tabs changed, keeping the other tab’s other blank', () => {
+    const base = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'A-val', B2: 'A-two' }) });
+    const next = sessText({}, { set000001: setEntry({ B1: 'B-val', B2: 'two' }) });
+    expect(merged(base, current, next).answersBySet.set000001.answers).toEqual({ B1: 'B-val', B2: 'A-two' });
+  });
+
+  it('lands a blank deletion when the stored side left that blank unchanged', () => {
+    const base = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'A-two' }) });
+    const next = sessText({}, { set000001: setEntry({ B2: 'two' }) });
+    expect(merged(base, current, next).answersBySet.set000001.answers).toEqual({ B2: 'A-two' });
+  });
+
+  it('keeps the stored blank when this write deletes a blank the other tab changed', () => {
+    const base = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'A-one', B2: 'two' }) });
+    const next = sessText({}, { set000001: setEntry({ B2: 'two' }) });
+    expect(merged(base, current, next).answersBySet.set000001.answers).toEqual({ B1: 'A-one', B2: 'two' });
+  });
+
+  it('removes a set entry this write deleted when the stored side left it unchanged', () => {
+    const base = sessText({}, { set000001: setEntry({ B1: 'one' }), set000002: setEntry({ B1: 't-one' }) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'one' }), set000002: setEntry({ B1: 'A-t1' }) });
+    const next = sessText({}, { set000002: setEntry({ B1: 't-one' }) });
+    const result = merged(base, current, next);
+    expect(result.answersBySet.set000001).toBeUndefined();
+    expect(result.answersBySet.set000002.answers).toEqual({ B1: 'A-t1' });
+  });
+
+  it('keeps a set entry this write deleted when the stored side changed it', () => {
+    const base = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }), set000002: setEntry({ B1: 't-one', B2: 't-two' }) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'A-one', B2: 'two' }), set000002: setEntry({ B1: 'A-t1', B2: 't-two' }) });
+    // This write deletes set000001 and edits a different blank of set000002.
+    const next = sessText({}, { set000002: setEntry({ B1: 't-one', B2: 'B-t2' }) });
+    const result = merged(base, current, next);
+    expect(result.answersBySet.set000001.answers).toEqual({ B1: 'A-one', B2: 'two' });
+    expect(result.answersBySet.set000002.answers).toEqual({ B1: 'A-t1', B2: 'B-t2' });
+  });
+
+  it('takes blanks metadata from the side that changed it', () => {
+    const baseBlanks = [{ blankId: 'B1', range: { start: 0, end: 2 } }];
+    const movedBlanks = [{ blankId: 'B1', range: { start: 5, end: 9 } }];
+    const base = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }, baseBlanks) });
+    const current = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'two' }, movedBlanks) });
+    const next = sessText({}, { set000001: setEntry({ B1: 'one', B2: 'B-two' }, baseBlanks) });
+    const result = merged(base, current, next);
+    expect(result.answersBySet.set000001.blanks).toEqual(movedBlanks);
+    expect(result.answersBySet.set000001.answers).toEqual({ B1: 'one', B2: 'B-two' });
+  });
+});
+
+describe('deletion epoch (D2)', () => {
+  // D2 stamps a rising library epoch in the synchronous record
+  // `blanklearn:epoch:v1` on delete-everything and on backup restore. The
+  // record's exact shape beyond "a monotonically increasing integer" is the
+  // coder's choice, so these tests read whichever numeric field it carries.
+  function epochNumber(): number | null {
+    const text = localStorage.getItem('blanklearn:epoch:v1');
+    if (text === null) return null;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const field of ['epoch', 'libraryEpoch', 'value', 'n', 'seq']) {
+          const value = (parsed as Record<string, unknown>)[field];
+          if (typeof value === 'number') return value;
+        }
+        return null;
+      }
+      return typeof parsed === 'number' ? parsed : null;
+    } catch {
+      const asNumber = Number(text);
+      return Number.isFinite(asNumber) ? asNumber : null;
+    }
+  }
+
+  function blockCommits(): () => void {
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (mode === 'readwrite') throw new DOMException('IndexedDB is full', 'QuotaExceededError');
+      return transaction.call(this, storeNames, mode, options);
+    });
+    return () => spy.mockRestore();
+  }
+
+  it('stamps a rising epoch on delete-everything, and the clearing tab keeps working', async () => {
+    const KEY = 'blanklearn:epoch-clear:v1';
+    vi.resetModules();
+    const stale = await import('../../src/client/clientStorage');
+    await stale.initClientStorage();
+    stale.clientStorage.setItem(KEY, 'before-clear');
+    await stale.flushClientStorage();
+
+    vi.resetModules();
+    const clearer = await import('../../src/client/clientStorage');
+    await clearer.initClientStorage();
+    const { deleteAllData } = await import('../../src/client/backup');
+    const epochBefore = epochNumber();
+    deleteAllData(clearer.clientStorage);
+    // The stamp is synchronous: it exists before the queued wipe commits.
+    expect(localStorage.getItem('blanklearn:epoch:v1')).not.toBeNull();
+    await clearer.flushClientStorage();
+    const epochAfter = epochNumber();
+    expect(epochAfter).not.toBeNull();
+    if (epochBefore !== null && epochAfter !== null) expect(epochAfter).toBeGreaterThan(epochBefore);
+    expect(await rawValue(KEY)).toBeNull();
+
+    // The tab that cleared adopts the new epoch itself and is unaffected.
+    clearer.clientStorage.setItem(KEY, 'after-clear');
+    await clearer.flushClientStorage();
+    expect(await rawValue(KEY)).toBe('after-clear');
+    clearer.clientStorage.removeItem(KEY);
+    await clearer.flushClientStorage();
+  }, 30_000);
+
+  it('drops a stale tab’s writes after another tab cleared, without reporting a save problem', async () => {
+    const KEY = 'blanklearn:epoch-stale:v1';
+    vi.resetModules();
+    const stale = await import('../../src/client/clientStorage');
+    const health = await import('../../src/client/saveHealth');
+    await stale.initClientStorage();
+    stale.clientStorage.setItem(KEY, 'stale-base');
+    await stale.flushClientStorage();
+
+    vi.resetModules();
+    const clearer = await import('../../src/client/clientStorage');
+    await clearer.initClientStorage();
+    const { deleteAllData } = await import('../../src/client/backup');
+    deleteAllData(clearer.clientStorage);
+    await clearer.flushClientStorage();
+    expect(await rawValue(KEY)).toBeNull();
+
+    // The stale tab has not reloaded: its next write is dropped, not saved
+    // and not reported as a refused save.
+    stale.clientStorage.setItem(KEY, 'resurrect');
+    await stale.flushClientStorage();
+    expect(health.currentSaveProblem()).toBeNull();
+
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(restarted.clientStorage.getItem(KEY)).toBeNull();
+    expect(await rawValue(KEY)).toBeNull();
+  }, 30_000);
+
+  it('never replays a stale tab’s crashed journal written after another tab cleared', async () => {
+    const KEY = 'blanklearn:epoch-crash:v1';
+    vi.resetModules();
+    const stale = await import('../../src/client/clientStorage');
+    await stale.initClientStorage();
+    stale.clientStorage.setItem(KEY, 'stale-base');
+    await stale.flushClientStorage();
+
+    vi.resetModules();
+    const clearer = await import('../../src/client/clientStorage');
+    await clearer.initClientStorage();
+    const { deleteAllData } = await import('../../src/client/backup');
+    deleteAllData(clearer.clientStorage);
+    await clearer.flushClientStorage();
+
+    // The stale tab writes after the clear but closes before the commit
+    // lands, leaving only its journal behind.
+    const unblock = blockCommits();
+    try {
+      stale.clientStorage.setItem(KEY, 'crash-resurrect');
+      await stale.flushClientStorage();
+    } finally {
+      unblock();
+    }
+
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    // Whether the write was refused before journaling or its journal entry
+    // was stamped with the older epoch and skipped on replay, the deleted
+    // data stays deleted.
+    expect(restarted.clientStorage.getItem(KEY)).toBeNull();
+    expect(await rawValue(KEY)).toBeNull();
+  }, 30_000);
+
+  it('treats restore like clear: a stale tab cannot write over restored data', async () => {
+    const KEY = 'blanklearn:epoch-restore:v1';
+    vi.resetModules();
+    const stale = await import('../../src/client/clientStorage');
+    await stale.initClientStorage();
+    stale.clientStorage.setItem(KEY, 'old-value');
+    await stale.flushClientStorage();
+
+    vi.resetModules();
+    const restorer = await import('../../src/client/clientStorage');
+    await restorer.initClientStorage();
+    const backup = await import('../../src/client/backup');
+    const parsed = backup.parseFullBackup(
+      JSON.stringify({ format: backup.BACKUP_ALL_FORMAT, exportedAt: '2026-01-01T00:00:00Z', entries: { [KEY]: 'restored-value' } })
+    );
+    expect(parsed).not.toBeNull();
+    const epochBefore = epochNumber();
+    expect(await backup.restoreFullBackup(parsed!, restorer.clientStorage)).toBe(true);
+    const epochAfter = epochNumber();
+    expect(epochAfter).not.toBeNull();
+    if (epochBefore !== null && epochAfter !== null) expect(epochAfter).toBeGreaterThan(epochBefore);
+    expect(await rawValue(KEY)).toBe('restored-value');
+
+    stale.clientStorage.setItem(KEY, 'stale-value');
+    await stale.flushClientStorage();
+    expect(await rawValue(KEY)).toBe('restored-value');
+
+    restorer.clientStorage.removeItem(KEY);
+    await restorer.flushClientStorage();
+  }, 30_000);
+});
+
+describe('oversize writes report instead of vanishing (D3)', () => {
+  // D3: a value (or single row) too large for the synchronous journal leaves
+  // a small `oversize` marker entry instead of nothing. If the commit never
+  // finishes, the next launch reports it through saveHealth. These tests
+  // read the marker by its decided op name and observe the report through
+  // saveHealth's public currentSaveProblem.
+  function journalRows(): Array<{ id: string; raw: string; entry: { op?: string; key?: string } }> {
+    const rows: Array<{ id: string; raw: string; entry: { op?: string; key?: string } }> = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const id = localStorage.key(i);
+      const raw = id ? localStorage.getItem(id) : null;
+      if (!id?.startsWith('blanklearn-journal:v1:') || raw === null) continue;
+      try {
+        rows.push({ id, raw, entry: JSON.parse(raw) as { op?: string; key?: string } });
+      } catch {
+        // Not a journal entry this test needs to read.
+      }
+    }
+    return rows;
+  }
+
+  function oversizeMarkersFor(key: string) {
+    return journalRows().filter((row) => row.entry.op === 'oversize' && row.entry.key === key);
+  }
+
+  function forgetAllJournals(): void {
+    journalRows().forEach((row) => localStorage.removeItem(row.id));
+  }
+
+  function blockCommits(): () => void {
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (mode === 'readwrite') throw new DOMException('IndexedDB is full', 'QuotaExceededError');
+      return transaction.call(this, storeNames, mode, options);
+    });
+    return () => spy.mockRestore();
+  }
+
+  it('a blocked >1M single-row note write leaves a small marker and reports on restart', async () => {
+    const KEY = 'blanklearn:oversize-note:v1';
+    forgetAllJournals();
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const small = { id: 'notesmall9', title: 'S', body: 'small', folderId: null, createdAt: 1, updatedAt: 1 };
+    storage.clientStorage.setItem(KEY, JSON.stringify([small]));
+    await storage.flushClientStorage();
+
+    const huge = { id: 'notehuge99', title: 'H', body: 'y'.repeat(1_100_000), folderId: null, createdAt: 1, updatedAt: 2 };
+    const unblock = blockCommits();
+    try {
+      storage.clientStorage.setItem(KEY, JSON.stringify([huge, small]));
+      // The marker is there synchronously, before any commit is attempted,
+      // and it is small enough for the journal slot it protects.
+      const markers = oversizeMarkersFor(KEY);
+      expect(markers).toHaveLength(1);
+      expect(markers[0]!.raw.length).toBeLessThan(10_000);
+      await storage.flushClientStorage();
+    } finally {
+      unblock();
+    }
+
+    // The commit never landed; a restart finds the marker and reports it.
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    const health = await import('../../src/client/saveHealth');
+    await restarted.initClientStorage();
+    expect(health.currentSaveProblem()).not.toBeNull();
+    expect(JSON.parse(restarted.clientStorage.getItem(KEY)!)).toEqual([small]);
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+    forgetAllJournals();
+  }, 30_000);
+
+  it('a blocked >1M whole-value write leaves a marker keyed to its item and reports on restart', async () => {
+    const KEY = 'blanklearn:oversize-whole:v1';
+    forgetAllJournals();
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+
+    const unblock = blockCommits();
+    try {
+      storage.clientStorage.setItem(KEY, 'x'.repeat(1_100_000));
+      const markers = oversizeMarkersFor(KEY);
+      expect(markers).toHaveLength(1);
+      expect(markers[0]!.raw.length).toBeLessThan(10_000);
+      await storage.flushClientStorage();
+    } finally {
+      unblock();
+    }
+
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    const health = await import('../../src/client/saveHealth');
+    await restarted.initClientStorage();
+    expect(health.currentSaveProblem()).not.toBeNull();
+    expect(restarted.clientStorage.getItem(KEY)).toBeNull();
+    forgetAllJournals();
+  }, 30_000);
+
+  it('a successful oversize commit clears its marker and reports nothing on restart', async () => {
+    const KEY = 'blanklearn:oversize-saved:v1';
+    forgetAllJournals();
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const huge = { id: 'notehuge98', title: 'H', body: 'z'.repeat(1_100_000), folderId: null, createdAt: 1, updatedAt: 2 };
+    storage.clientStorage.setItem(KEY, JSON.stringify([huge]));
+    await storage.flushClientStorage();
+    expect(oversizeMarkersFor(KEY)).toEqual([]);
+    expect(JSON.parse((await rawValue(KEY))!)).toEqual([huge]);
+
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    const health = await import('../../src/client/saveHealth');
+    await restarted.initClientStorage();
+    expect(health.currentSaveProblem()).toBeNull();
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+    forgetAllJournals();
+  }, 30_000);
+});
