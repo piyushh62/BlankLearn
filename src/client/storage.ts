@@ -5,7 +5,7 @@ import type {
   GenerationInput,
   GradeResponse
 } from '../core/types';
-import { clientStorage } from './clientStorage';
+import { clientStorage, mergeAnswersByBlank } from './clientStorage';
 import { forgetWrite, persist } from './saveHealth';
 
 export const STORAGE_KEY = 'blanklearn:v1';
@@ -188,11 +188,20 @@ export function loadSession(storage: StorageLike | null = defaultStorage()): Per
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** A set's blanks as storage keeps them: id and range only. */
+const blankPlaces = (blanks: readonly BlankMetadata[] | undefined) =>
+  (blanks ?? []).map((b) => [b.blankId, b.range.start, b.range.end]);
+
 /**
  * Three-way merge of our outgoing session with what is stored now, using the
  * session this tab last saved as the base: fields we did not change take the
- * stored value, per-set saved answers the other tab added survive, and
- * deletions we made since our last save still land.
+ * stored value, and deletions we made since our last save still land. The
+ * `answers` maps merge per blank against the base (D1, via
+ * mergeAnswersByBlank — the same helper the IndexedDB-path merge uses), so
+ * two tabs studying the same set keep both tabs' typed answers; an
+ * `answersBySet` entry whose answers end up empty and that we deleted is
+ * removed, and its `blanks` metadata takes ours when we changed it, else
+ * the stored entry's.
  */
 function mergeWithStored(
   base: PersistedSession,
@@ -203,10 +212,18 @@ function mergeWithStored(
     sameValue(outgoing[field], base[field]) ? stored[field] : outgoing[field];
   const answersBySet: Record<string, StoredSetAnswers> = {};
   for (const setId of new Set([...Object.keys(base.answersBySet), ...Object.keys(stored.answersBySet), ...Object.keys(outgoing.answersBySet)])) {
-    const chosen = sameValue(outgoing.answersBySet[setId], base.answersBySet[setId])
-      ? stored.answersBySet[setId]
-      : outgoing.answersBySet[setId];
-    if (chosen) answersBySet[setId] = chosen;
+    const baseEntry = base.answersBySet[setId];
+    const storedEntry = stored.answersBySet[setId];
+    const outgoingEntry = outgoing.answersBySet[setId];
+    const answers = mergeAnswersByBlank(baseEntry?.answers, storedEntry?.answers, outgoingEntry?.answers);
+    if (!Object.keys(answers).length && baseEntry && !outgoingEntry) continue;
+    // Compare only what storage keeps of a blank (id and range): the outgoing
+    // session holds full blank objects, the parsed base only those two fields.
+    const blanks =
+      outgoingEntry && !sameValue(blankPlaces(outgoingEntry.blanks), blankPlaces(baseEntry?.blanks))
+        ? outgoingEntry.blanks
+        : (storedEntry?.blanks ?? outgoingEntry?.blanks ?? baseEntry?.blanks ?? []);
+    answersBySet[setId] = { answers, blanks };
   }
   return {
     sourceMarkdown: pick('sourceMarkdown'),
@@ -214,7 +231,7 @@ function mergeWithStored(
     setId: pick('setId'),
     generationInput: pick('generationInput'),
     exercise: pick('exercise'),
-    answers: pick('answers'),
+    answers: mergeAnswersByBlank(base.answers, stored.answers, outgoing.answers),
     answersBySet,
     draftMarkdown: pick('draftMarkdown'),
     grade: pick('grade'),

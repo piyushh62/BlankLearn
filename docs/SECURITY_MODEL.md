@@ -129,6 +129,14 @@ side panel while studying). It never touches the cloze engine, grading or answer
   stored in settings is ignored for them, so a preset's key can only go to
   that preset's host. Only a `custom` or `cloudflare` connection uses a
   learner-typed address.
+- **A refused token cap is retried once, and an unended reply is marked.**
+  If a compatible server refuses `max_tokens` with a 400 before any reply
+  bytes, the request is retried at once with `max_completion_tokens`, and
+  that endpoint and model keep the newer name for the tab session; the
+  refused body is matched against only, never shown, kept or logged, and
+  error text stays key-redacted as below. A streamed text reply whose body
+  ends with no finish marker is kept in Ask AI with a note that it may be
+  cut off; a reply cut off mid-tool-call still fails and runs no tools.
 - **Cloudflare Workers AI goes through the learner's own relay.** Its API sends
   no CORS headers, so a browser can't read a reply. The learner deploys
   `cloudflare/ai-relay/` to their own Cloudflare account; the browser sends

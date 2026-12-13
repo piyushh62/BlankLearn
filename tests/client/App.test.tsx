@@ -1272,3 +1272,25 @@ describe('sidebar', () => {
     expect(localStorage.getItem('blanklearn:rail')).toBeNull();
   });
 });
+
+describe('library replaced in another tab (D2)', () => {
+  it('shows the reload notice when another tab deletes or restores the library', async () => {
+    installFetch();
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: /^(Home|What are you studying\?)$/ })).toBeTruthy();
+    expect(screen.queryByText(/Your library was replaced in another tab/)).toBeNull();
+
+    // Another tab deletes everything. In a real browser this tab learns of
+    // it through the storage-cleared broadcast (a null-key storage event);
+    // dispatching that event is how the browser would deliver it here.
+    vi.resetModules();
+    const otherTab = await import('../../src/client/clientStorage');
+    otherTab.clearAllClientStorageEntries();
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+    });
+
+    expect(await screen.findByText('Your library was replaced in another tab (deleted or restored). Reload to continue.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /reload/i })).toBeTruthy();
+  });
+});
