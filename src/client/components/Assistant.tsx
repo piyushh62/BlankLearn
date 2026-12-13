@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from '
 import MessageJump, { type JumpEntry } from './MessageJump';
 import { clearRequestedChat, onChatRequest, publishChats, requestedChat } from '../ai/chatIndex';
 import { capTextGrowth } from '../capText';
-import { CANCELLED_RESULT, createdItems, resultDetail, resultHref, type ActionRecord, type AppTools } from '../ai/actions';
+import { CANCELLED_RESULT, createdItems, resultDetail, resultHref, toolLabel, type ActionRecord, type AppTools } from '../ai/actions';
 import { runAgent, stopNote, type ToolRunner } from '../ai/agent';
 import { withContext, type AskContext } from '../ai/ask';
 import {
@@ -42,7 +42,7 @@ import { choicesFromReply, splitAtChoices, type ChoiceOption } from '../ai/choic
 import { referenceBlock, type AiReference } from '../ai/references';
 import { getApiKey, useKeys } from '../ai/keyStore';
 import { AiError, providerInfo, type AgentTurn } from '../ai/providers';
-import { prepareCall, TOOLS, toolDefinitions, type ToolContext } from '../ai/tools';
+import { findTool, prepareCall, TOOLS, toolDefinitions, type ToolContext } from '../ai/tools';
 import { formatMemoryError, memorySuccess, visibleTools } from '../ai/memoryTools';
 import { applyMemoryOp, buildMemoryPromptFromSnapshot, buildSnapshot, loadMemoryState, restoreMemoryState, saveMemoryState, searchPastChats, useMemoryState } from '../ai/memory';
 import { explainerPhrase, looksLikeExplanation } from '../ai/skills/explainer';
@@ -133,6 +133,8 @@ type Props = {
   tools?: AppTools;
   /** Ask before the AI saves anything (a setting; off by default). */
   confirmSaves?: boolean;
+  /** Told whenever a reply starts or stops running, so the app can keep this panel mounted across navigation while it runs. */
+  onRunningChange?: (running: boolean) => void;
   onClose: () => void;
   /** Dock only: open the same conversation as a page. */
   onExpand?: () => void;
@@ -501,6 +503,7 @@ export default function Assistant({
   onSaveQuiz,
   tools,
   confirmSaves = false,
+  onRunningChange,
   onClose,
   onExpand,
   request
@@ -670,6 +673,11 @@ export default function Assistant({
     prevOffsetsRef.current = offsetsByKeyRef.current;
   });
   const abort = useRef<AbortController | null>(null);
+  const onRunningChangeRef = useRef(onRunningChange);
+  onRunningChangeRef.current = onRunningChange;
+  useEffect(() => {
+    onRunningChangeRef.current?.(streaming !== null);
+  }, [streaming]);
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
   const endRef = useRef<HTMLDivElement>(null);
@@ -915,7 +923,13 @@ export default function Assistant({
     const first = prepareCall(call.name, args, app);
     if (!first.ok) {
       const now = Date.now();
-      setActions([...liveRef.current, { id: call.id, tool: call.name, summary: `Use ${call.name}`, write: false, state: 'failed', detail: first.error, startedAt: now, ms: 0 }]);
+      const known = findTool(call.name);
+      const detail = !known
+        ? 'The AI asked for a tool that is not available, so nothing ran.'
+        : known.permission === 'write'
+          ? 'The AI sent this in the wrong shape, so it was not saved.'
+          : 'The AI sent this in the wrong shape, so it did not run.';
+      setActions([...liveRef.current, { id: call.id, tool: call.name, summary: toolLabel(call.name), write: false, state: 'failed', detail, techDetail: first.error, startedAt: now, ms: 0 }]);
       return { error: first.error };
     }
     let prepared = first;
@@ -941,7 +955,17 @@ export default function Assistant({
       const again = prepareCall(decision.tool, decision.input, app);
       if (!again.ok || again.tool.permission !== 'write') {
         const error = again.ok ? 'That action is not allowed.' : again.error;
-        patchAction(call.id, { state: 'failed', detail: error, ms: settleMs(call.id) });
+        patchAction(
+          call.id,
+          again.ok
+            ? { state: 'failed', detail: error, ms: settleMs(call.id) }
+            : {
+                state: 'failed',
+                detail: findTool(decision.tool)?.permission === 'write' ? 'The AI sent this in the wrong shape, so it was not saved.' : 'The AI sent this in the wrong shape, so it did not run.',
+                techDetail: error,
+                ms: settleMs(call.id)
+              }
+        );
         return { error };
       }
       prepared = again;

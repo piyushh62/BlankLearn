@@ -114,6 +114,17 @@ export default function App() {
 
   const [askOpen, setAskOpen] = useState(false);
   const [askRequest, setAskRequest] = useState<AskRequest | null>(null);
+  /** A reply is streaming in Ask AI. Kept mounted across navigation while true, so opening a saved item never stops the reply. */
+  const [askRunning, setAskRunning] = useState(false);
+  /** Explicit close (the dock's close button, Esc, or the shortcut): also stops a running reply, as before. */
+  const closeAsk = () => {
+    setAskOpen(false);
+    setAskRunning(false);
+  };
+  const toggleAsk = () => {
+    if (askOpen || askRunning) closeAsk();
+    else setAskOpen(true);
+  };
 
   const folders = folderStore.useAll();
   const notes = noteStore.useAll();
@@ -182,7 +193,7 @@ export default function App() {
   const reviewOpen = view === 'review';
   const hasExercise = Boolean(exercise);
   const showSet = view === 'set' && hasExercise;
-  const { askAi, hasAi, assistantProps, addCardsAndStudy } = useAskAi({ settings, updateSettings, recent, recentRef, showSet, openSetId, openSettings, openCreate, saveSet, saveCards, moveSets, addCardsToSet, deleteSets, goTo, openRoute, showToast, setAskOpen, setAskRequest, askRequest, setPaletteOpen, updateRecent, studyRef });
+  const { askAi, hasAi, assistantProps, addCardsAndStudy } = useAskAi({ settings, updateSettings, recent, recentRef, showSet, openSetId, openSettings, openCreate, saveSet, saveCards, moveSets, addCardsToSet, deleteSets, goTo, openRoute, showToast, setAskOpen, toggleAsk, setAskRequest, askRequest, setPaletteOpen, updateRecent, studyRef });
 
   sessionRef.current = sessionApi;
   navRef.current = { openRoute, setView };
@@ -277,7 +288,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
       >
         Skip to content
       </a>
-      <div className={`stage${railOpen ? '' : ' is-rail-closed'}${iconRail ? ' is-icon-rail' : ''}${askOpen && view !== 'ask' ? ' has-dock' : ''}`}>
+      <div className={`stage${railOpen ? '' : ' is-rail-closed'}${iconRail ? ' is-icon-rail' : ''}${(askOpen || askRunning) && view !== 'ask' ? ' has-dock' : ''}`}>
         {/* ── Rail: brand and navigation only ─────────────────────────── */}
         <Sidebar railOpen={railOpen} setRailOpen={setRailOpen} closeRailButtonRef={closeRailButton} view={view} homeActive={homeActive} iconRail={iconRail} phoneBar={phoneBar} folders={folders} itemId={itemId} recent={recent} totalDue={totalDue} reviewOpen={reviewOpen} generationInput={generationInput} quizTitle={quizTitle} showSet={showSet} blanksLength={blanks.length} answeredCount={answeredCount} apiOnline={apiOnline} theme={theme} toggleTheme={toggleTheme} newNote={newNote} newDeck={newDeck} newSet={newSet} openCreate={openCreate} newFolder={newFolder} notes={notes} quizzes={quizzes} openSettings={openSettings} setPaletteOpen={setPaletteOpen} goTo={goTo} openReview={openReview} openFolder={openFolder} openMode={openMode} />
 
@@ -422,8 +433,6 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onAddCards={addCardsAndStudy}
               />
             )}
-
-            {view === 'ask' && <Assistant key="page" {...assistantProps} layout="page" onClose={() => goTo('home')} />}
 
             {view === 'note' && itemId && (
               <NotePage
@@ -677,21 +686,32 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
               </Suspense>
             </ChunkBoundary>
           )}
+
+          {/* One Ask AI panel for the page and the dock: the same instance flips
+              layout with the route, and stays mounted while a reply runs, so
+              opening a saved item from the chat never stops the reply. */}
+          {(view === 'ask' || askOpen || askRunning) && (
+            <ChunkBoundary compact>
+              <Suspense fallback={null}>
+                <div id="assistant" className={view === 'ask' ? 'assistant-page-host' : 'assistant-dock'}>
+                  <Assistant
+                    key="assistant"
+                    {...assistantProps}
+                    layout={view === 'ask' ? 'page' : 'dock'}
+                    onClose={closeAsk}
+                    onExpand={() => goTo('ask')}
+                    onRunningChange={setAskRunning}
+                  />
+                </div>
+              </Suspense>
+            </ChunkBoundary>
+          )}
         </main>
         <Toast toast={toast} onDismiss={dismissToast} />
         {paletteOpen && (
           <ChunkBoundary compact>
             <Suspense fallback={null}>
               <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />
-            </Suspense>
-          </ChunkBoundary>
-        )}
-        {askOpen && view !== 'ask' && (
-          <ChunkBoundary compact>
-            <Suspense fallback={null}>
-              <div id="assistant" className="assistant-dock">
-                <Assistant key="dock" {...assistantProps} onClose={() => setAskOpen(false)} onExpand={() => goTo('ask')} />
-              </div>
             </Suspense>
           </ChunkBoundary>
         )}

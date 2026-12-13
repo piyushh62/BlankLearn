@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { STATE_LABEL, type ActionRecord } from '../ai/actions';
+import { RETRIED_MESSAGE, STATE_LABEL, failureText, toolLabel, type ActionRecord } from '../ai/actions';
 import type { CardPair } from '../cardIO';
 import CardEditor, { type EditorSet } from './CardEditor';
 import Markdown from './Markdown';
@@ -49,6 +49,8 @@ type Props = {
   sets: readonly EditorSet[];
   /** Shown while Undo is still offered. */
   onUndo?: () => void;
+  /** A later call in the same turn succeeded at the same job: read as a retried step, not an error. */
+  retried?: boolean;
 };
 
 const cardsOf = (input: unknown): CardPair[] => {
@@ -62,9 +64,13 @@ const cardsOf = (input: unknown): CardPair[] => {
  * cards can be checked and edited in the same editor as any AI cards, notes
  * are shown before they are saved, and nothing runs until they say so.
  */
-export default function ActionCard({ action, pending, onDecide, sets, onUndo }: Props) {
+export default function ActionCard({ action, pending, onDecide, sets, onUndo, retried = false }: Props) {
   const [editing, setEditing] = useState(false);
   const label = action.undone ? 'Undone' : STATE_LABEL[action.state];
+  const summary = /^Use [a-z0-9_]+$/i.test(action.summary) ? toolLabel(action.tool) : action.summary;
+  const failed = action.state === 'failed' && !action.undone ? failureText(action) : null;
+  const failedMessage = failed ? (retried ? RETRIED_MESSAGE : failed.message) : null;
+  const failedTech = failed ? (retried ? (failed.tech ?? action.detail) : failed.tech) : undefined;
   const state = action.undone ? 'undone' : action.state;
   const cards = pending ? cardsOf(pending.input) : [];
   const input = (pending?.input ?? {}) as {
@@ -85,19 +91,42 @@ export default function ActionCard({ action, pending, onDecide, sets, onUndo }: 
     return (
       <p className={`action-read is-${state}`}>
         <span className="action-dot" aria-hidden="true" />
-        <span>{action.summary}</span>
-        {action.state === 'failed' && action.detail && <span className="meta"> · {action.detail}</span>}
+        <span>{summary}</span>
+        {failedMessage && (
+          <span className="meta">
+            {' '}
+            · {failedMessage}
+            {failedTech && failedTech !== failedMessage && (
+              <details className="action-tech">
+                <summary>Details</summary>
+                <p>{failedTech}</p>
+              </details>
+            )}
+          </span>
+        )}
       </p>
     );
   }
 
   return (
-    <div className={`action-card is-${state}`} role="group" aria-label={`${label}: ${action.summary}`}>
+    <div className={`action-card is-${state}`} role="group" aria-label={`${label}: ${summary}`}>
       <p className="action-head">
         <span className="action-state">{label}</span>
-        <span className="action-summary">{action.summary}</span>
+        <span className="action-summary">{summary}</span>
       </p>
-      {action.detail && <p className="meta action-detail">{action.detail}</p>}
+      {failedMessage ? (
+        <>
+          <p className="meta action-detail">{failedMessage}</p>
+          {failedTech && failedTech !== failedMessage && (
+            <details className="action-tech">
+              <summary>Details</summary>
+              <p>{failedTech}</p>
+            </details>
+          )}
+        </>
+      ) : (
+        action.detail && <p className="meta action-detail">{action.detail}</p>
+      )}
 
       {pending && cards.length > 0 &&
         (editing ? (

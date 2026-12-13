@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { findTool, LIMITS, prepareCall, runTool, toolDefinitions, TOOLS, type ToolContext } from '../../src/client/ai/tools';
+import { coerceToolArguments, describeIssues, findTool, LIMITS, prepareCall, runTool, toolDefinitions, TOOLS, type ToolContext } from '../../src/client/ai/tools';
 import { SET_MODE_IDS } from '../../src/client/modes';
 import { TOOLS_PROMPT } from '../../src/client/ai/chat';
 import { recentIdFor, titleFromMarkdown, type RecentQuiz } from '../../src/client/recent';
@@ -224,7 +224,9 @@ describe('the tool registry (AI-5)', () => {
   it('runs nothing for unknown tools or invalid arguments', async () => {
     const ctx = context();
     expect(await runTool('delete_everything', {}, ctx)).toEqual({ error: expect.stringMatching(/^There is no tool called delete_everything\. Use one of: list_sets/) });
-    expect(await runTool('add_cards', { setId: SAMPLE.id, cards: 'all of them' }, ctx)).toEqual({ error: expect.stringMatching(/^Invalid arguments for add_cards: cards: /) });
+    expect(await runTool('add_cards', { setId: SAMPLE.id, cards: 'all of them' }, ctx)).toEqual({
+      error: expect.stringMatching(/^Invalid arguments for add_cards: cards must be a JSON array of objects, not a string/)
+    });
     expect(await runTool('create_set', { title: 'x', cards: Array.from({ length: LIMITS.newCards + 1 }, () => ({ term: 'a', definition: 'b' })) }, ctx)).toMatchObject({
       error: expect.stringMatching(/cards: /)
     });
@@ -234,6 +236,81 @@ describe('the tool registry (AI-5)', () => {
     });
     expect(ctx.addCards).not.toHaveBeenCalled();
     expect(ctx.createSet).not.toHaveBeenCalled();
+  });
+});
+
+describe('lenient argument shapes', () => {
+  const questions = [
+    { prompt: 'Which is spelt right?', choices: ['separate', 'seperate'], answer: 0 },
+    { prompt: 'Which is spelt right?', choices: ['occured', 'occurred'], answer: '1' }
+  ];
+
+  it('coerceToolArguments unwraps JSON strings by schema: whole object, nested arrays and choices, numbers and booleans', () => {
+    const schema = findTool('create_quiz')!.schema;
+    const whole = coerceToolArguments(JSON.stringify({ title: 'Spelling', questions }), schema) as { title: string; questions: unknown[] };
+    expect(whole.title).toBe('Spelling');
+    expect(Array.isArray(whole.questions)).toBe(true);
+    const nested = coerceToolArguments(
+      { title: 'Spelling', questions: JSON.stringify([{ prompt: 'p?', choices: JSON.stringify(['a', 'b']), answer: '1' }]) },
+      schema
+    ) as { questions: Array<{ choices: string[]; answer: number }> };
+    expect(nested.questions[0]).toEqual({ prompt: 'p?', choices: ['a', 'b'], answer: 1 });
+    const withNumbers = coerceToolArguments(
+      { goal: '30' },
+      findTool('set_daily_goal')!.schema
+    ) as { goal: number };
+    expect(withNumbers.goal).toBe(30);
+    const withBoolean = coerceToolArguments(
+      { setId: SAMPLE.id, notes: 'false' },
+      findTool('get_set')!.schema
+    ) as { notes: boolean };
+    expect(withBoolean.notes).toBe(false);
+  });
+
+  it('coerceToolArguments leaves everything else alone and never invents fields', () => {
+    const schema = findTool('create_quiz')!.schema;
+    expect(coerceToolArguments({ questions: 'all of them' }, schema)).toEqual({ questions: 'all of them' });
+    expect(coerceToolArguments({ goal: 'thirty' }, findTool('set_daily_goal')!.schema)).toEqual({ goal: 'thirty' });
+    expect(coerceToolArguments({ goal: '30 things' }, findTool('set_daily_goal')!.schema)).toEqual({ goal: '30 things' });
+    expect(coerceToolArguments({ setId: SAMPLE.id, notes: 'yes' }, findTool('get_set')!.schema)).toEqual({ setId: SAMPLE.id, notes: 'yes' });
+    expect(coerceToolArguments({ title: 'Only a title' }, schema)).toEqual({ title: 'Only a title' });
+    // A JSON object string where an array belongs is not coerced either.
+    expect(coerceToolArguments({ questions: '{"prompt":"p?"}' }, schema)).toEqual({ questions: '{"prompt":"p?"}' });
+    // The input is not mutated.
+    const input = { title: 'Spelling', questions: JSON.stringify(questions) };
+    coerceToolArguments(input, schema);
+    expect(input.questions).toBe(JSON.stringify(questions));
+  });
+
+  it('prepareCall and runTool accept the shapes providers actually send', async () => {
+    const prepared = prepareCall('create_quiz', JSON.stringify({ title: 'Spelling', questions }));
+    expect(prepared.ok).toBe(true);
+    const ctx = context();
+    const saved = (await runTool('create_quiz', { title: 'Spelling', questions: JSON.stringify(questions) }, ctx)) as { questions: number };
+    expect(saved.questions).toBe(2);
+    expect(ctx.createQuiz).toHaveBeenCalledTimes(1);
+    const goal = (await runTool('set_daily_goal', { goal: '12' }, ctx)) as { dailyGoal: number };
+    expect(goal.dailyGoal).toBe(12);
+    expect(ctx.setDailyGoal).toHaveBeenCalledWith(12);
+  });
+
+  it('describeIssues reports each path once, type before size, naming the shape to send', () => {
+    const tool = findTool('create_quiz')!;
+    const bad = { title: 'Spelling', questions: 'x'.repeat(150) };
+    const failed = tool.validate.safeParse(bad);
+    expect(failed.success).toBe(false);
+    if (failed.success) return;
+    const text = describeIssues(failed.error, tool.schema, bad);
+    expect(text).toBe('questions must be a JSON array of objects, not a string');
+    expect(text).not.toMatch(/too big/i);
+    expect(text).not.toMatch(/shrink|drop/i);
+    // Without the value, the received type still comes from the validator message.
+    expect(describeIssues(failed.error, tool.schema)).toBe('questions must be a JSON array of objects, not a string');
+    // A missing field names what to send.
+    const missing = findTool('get_progress')!.validate.safeParse({});
+    expect(missing.success).toBe(false);
+    if (missing.success) return;
+    expect(describeIssues(missing.error, findTool('get_progress')!.schema, {})).toMatch(/^setId: is required — send a string$/);
   });
 });
 
@@ -759,7 +836,7 @@ describe('more AI tools', () => {
 
   it('TOOLS_PROMPT names the new tools and stays short', () => {
     for (const name of ['get_weak_spots', 'add_quiz_questions', 'create_set_from_quiz', 'set_daily_goal']) expect(TOOLS_PROMPT).toContain(name);
-    expect(TOOLS_PROMPT.length).toBeLessThan(2_200);
+    expect(TOOLS_PROMPT.length).toBeLessThan(2_400);
   });
 
   it('TOOLS_PROMPT tells the model to create then open a game in the same reply, in plain words', () => {

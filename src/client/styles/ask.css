@@ -6,6 +6,7 @@
 
 /* Page shell: one column. The app sidebar is the only side panel; the
    conversation list is a drawer that slides over the chat behind History. */
+.assistant-page-host { display: flex; flex-direction: column; min-height: 0; }
 .assistant.is-page {
   position: relative;
   display: flex;
@@ -202,6 +203,12 @@
 .worklog-step-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
 .worklog-step-detail { color: var(--fg-2); overflow-wrap: anywhere; }
 .worklog-step.is-failed .worklog-step-detail { color: var(--bad, var(--fg-2)); }
+.worklog-step.is-retried { opacity: 0.75; }
+.worklog-step.is-retried .worklog-step-glyph { color: var(--fg-3); }
+.worklog-step.is-retried .worklog-step-detail { color: var(--fg-2); }
+.worklog-tech, .action-tech { flex: 1 1 100%; margin-top: 2px; font-size: 12px; color: var(--fg-3); }
+.worklog-tech summary, .action-tech summary { cursor: pointer; width: fit-content; }
+.worklog-tech p, .action-tech p { margin: 2px 0 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .worklog-step-ms { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.8; }
 .worklog-open, .worklog-undo { flex: none; }
 .worklog-step .action-card { margin-top: 6px; }

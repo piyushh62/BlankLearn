@@ -28,8 +28,10 @@ export type ActionRecord = {
   /** A write needs confirmation unless the learner turned on auto-approve for it. */
   write: boolean;
   state: ActionState;
-  /** What happened, or why not: "Added 4 cards (1 already there)". */
+  /** What happened, or why not: "Added 4 cards (1 already there)". For a failed validation this is the short plain sentence; the raw error lives in techDetail. */
   detail?: string;
+  /** The technical error behind a failed row, kept for a collapsed Details view and never shown by default. */
+  techDetail?: string;
   /** Where the thing it made lives, e.g. "#/set/ab12cd34". */
   href?: string;
   /** The learner undid it afterwards. */
@@ -75,6 +77,73 @@ export const STATE_LABEL: Record<ActionState, string> = {
 /** What the model is told when the learner says no. */
 export const CANCELLED_RESULT = { cancelled: true, note: 'The learner cancelled this. Do not try it again unless they ask.' } as const;
 
+/** Short learner-facing names for each tool, for rows that have no fuller summary (a failed validation). */
+export const TOOL_LABELS: Record<string, string> = {
+  list_sets: 'Look at your sets',
+  search_sets: 'Search your sets',
+  get_set: 'Read a set',
+  get_progress: 'Check your progress',
+  get_dashboard: 'Check your dashboard',
+  list_library: 'Look at your library',
+  read_note: 'Read a note',
+  search: 'Search your library',
+  create_set: 'Make a set',
+  add_cards: 'Add cards',
+  create_notes_set: 'Make a notes set',
+  create_folder: 'Make a folder',
+  create_note: 'Save a note',
+  create_quiz: 'Make a quiz',
+  add_quiz_questions: 'Add quiz questions',
+  create_study_packs: 'Make study packs',
+  move_to_folder: 'Move an item',
+  list_cards: 'List cards',
+  read_quiz: 'Read a quiz',
+  list_due: 'Check what is due',
+  get_weak_spots: 'Find weak spots',
+  create_set_from_note: 'Make a set from a note',
+  create_set_from_quiz: 'Make cards from a quiz',
+  open_screen: 'Open a screen',
+  offer_choices: 'Offer choices',
+  star_cards: 'Star cards',
+  set_exam_plan: 'Set an exam plan',
+  set_difficulty: 'Set difficulty',
+  set_daily_goal: 'Set your daily goal',
+  merge_sets: 'Merge sets',
+  duplicate_item: 'Copy an item',
+  create_presentation: 'Make a presentation',
+  read_presentation: 'Read a presentation',
+  memory: 'Update memory',
+  search_past_chats: 'Search past chats'
+};
+
+/** The friendly name for a tool row: its label, or its id with underscores turned into words. */
+export function toolLabel(tool: string): string {
+  const known = TOOL_LABELS[tool];
+  if (known) return known;
+  const words = tool.replace(/_/g, ' ').trim();
+  return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : 'Do a step';
+}
+
+/** What a failed first try shows once a later call in the same turn succeeds at the same job. */
+export const RETRIED_MESSAGE = 'Didn’t work first time, so the AI tried again.';
+
+/**
+ * What a failed row shows the learner: a short plain sentence, with any raw
+ * tool error kept aside as tech for a collapsed Details view. Records saved
+ * before techDetail existed carry the raw error in detail; those are
+ * recognised and turned into the plain sentence here.
+ */
+export function failureText(a: ActionRecord): { message: string; tech?: string } {
+  const raw = a.detail ?? '';
+  const tech = a.techDetail ?? (/^(Invalid arguments for|There is no tool called)/.test(raw) ? raw : undefined);
+  if (!tech) return { message: raw };
+  if (a.techDetail) return { message: raw || 'The AI sent this in the wrong shape, so it did not run.', tech };
+  const message = tech.startsWith('There is no tool called')
+    ? 'The AI asked for a tool that is not available, so nothing ran.'
+    : 'The AI sent this in the wrong shape, so it did not run.';
+  return { message, tech };
+}
+
 const STATES: readonly ActionState[] = ['proposed', 'running', 'done', 'failed', 'cancelled'];
 const CREATED_KINDS: readonly CreatedRef['kind'][] = ['set', 'note', 'quiz', 'deck', 'folder'];
 
@@ -113,6 +182,7 @@ export function parseActions(value: unknown): ActionRecord[] | undefined {
     if (!id || !tool || !summary || !state) continue;
     const interrupted = state === 'proposed' || state === 'running';
     const detail = interrupted ? 'Interrupted: the chat was closed before this finished.' : text(r.detail, 300);
+    const techDetail = interrupted ? undefined : text(r.techDetail, 1200);
     const href = typeof r.href === 'string' && r.href.startsWith('#/') ? r.href.slice(0, 80) : undefined;
     const created = interrupted ? undefined : parseCreated(r.created);
     const startedAt = typeof r.startedAt === 'number' && Number.isFinite(r.startedAt) && r.startedAt > 0 ? r.startedAt : undefined;
@@ -125,6 +195,7 @@ export function parseActions(value: unknown): ActionRecord[] | undefined {
       write: r.write === true,
       state: interrupted ? 'cancelled' : state,
       ...(detail ? { detail } : {}),
+      ...(techDetail ? { techDetail } : {}),
       ...(href ? { href } : {}),
       ...(r.undone === true ? { undone: true } : {}),
       ...(created ? { created } : {}),
