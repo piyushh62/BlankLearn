@@ -38,8 +38,10 @@ test('write what you remember, see what you left out, then recall it all', async
   await expect(page.getByRole('heading', { name: 'Everything recalled, in 2 rounds.' })).toBeVisible();
   await expect(page.locator('.display-num')).toHaveText('5 / 5');
 
+  // The recorded score is the first-write recall (60%); later rounds are
+  // practice after re-reading, so the best stays at the first check.
   await page.goto(`/${setHash(setId)}`);
-  await expect(page.locator('.mode-card-stat').filter({ hasText: 'best 100%' })).toBeVisible();
+  await expect(page.locator('.mode-card-stat').filter({ hasText: 'best 60%' })).toBeVisible();
 });
 
 test('a one-term recall scores honestly and offers flashcards for the rest', async ({ page }) => {
