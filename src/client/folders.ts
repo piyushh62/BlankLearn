@@ -1,6 +1,6 @@
 /** Folders (a class, a unit, anything): optional homes for notes, sets and quizzes. Nothing has to be in one. */
 
-import { createCollection, ID_PATTERN, newId } from './collection';
+import { createCollection, ID_PATTERN, newId, type Collection } from './collection';
 import { validExamCapacity, validExamDate } from './exam';
 
 export const FOLDERS_KEY = 'blanklearn:folders:v1';
@@ -17,6 +17,8 @@ export type Folder = {
   /** The folder this one is in; null at the top. */
   parentId: string | null;
   createdAt: number;
+  /** Epoch milliseconds of the last change (#275: every stored item carries one for future sync). */
+  updatedAt: number;
   /** Optional exam date and daily review capacity inherited by sets inside. */
   examDate?: string;
   examCapacity?: number;
@@ -34,18 +36,33 @@ export function parseFolder(value: unknown): Folder | null {
   if (!id || !name) return null;
   const examDate = validExamDate(v.examDate);
   const examCapacity = validExamCapacity(v.examCapacity);
+  const createdAt = typeof v.createdAt === 'number' && Number.isFinite(v.createdAt) ? v.createdAt : 0;
   return {
     id,
     name,
     color: FOLDER_COLORS.find((c) => c === v.color) ?? 'cobalt',
     parentId: folderIdOf(v.parentId),
-    createdAt: typeof v.createdAt === 'number' && Number.isFinite(v.createdAt) ? v.createdAt : 0,
+    createdAt,
+    // Folders saved before this field existed count as changed when made.
+    updatedAt: typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt) ? v.updatedAt : createdAt,
     ...(examDate ? { examDate } : {}),
     ...(examCapacity ? { examCapacity } : {})
   };
 }
 
-export const folderStore = createCollection<Folder>(FOLDERS_KEY, parseFolder);
+const folderRows = createCollection<Folder>(FOLDERS_KEY, parseFolder);
+/**
+ * The folder list. Every change (rename, colour, move, exam plan, an AI move)
+ * stamps `updatedAt` here, so no caller can forget it (#275, for future sync).
+ */
+export const folderStore: Collection<Folder> = {
+  ...folderRows,
+  change: (id, change) =>
+    folderRows.change(id, (folder) => {
+      const next = change(folder);
+      return next === folder ? folder : { ...next, updatedAt: Date.now() };
+    })
+};
 
 const byName = (a: Folder, b: Folder) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 
@@ -84,12 +101,14 @@ export function createFolder(name: string, parentId: string | null = null, color
   const parent = parentId && depth > 0 && depth < MAX_FOLDER_DEPTH ? parentId : null;
   const same = childFolders(folders, parent).find((f) => f.name.toLowerCase() === clean.toLowerCase());
   if (same) return same;
+  const now = Date.now();
   const folder: Folder = {
     id: newId(),
     name: clean,
     color: color ?? FOLDER_COLORS[folders.length % FOLDER_COLORS.length] ?? 'cobalt',
     parentId: parent,
-    createdAt: Date.now()
+    createdAt: now,
+    updatedAt: now
   };
   folderStore.put(folder);
   return folder;

@@ -160,7 +160,7 @@ describe('folders', () => {
   });
 
   it('treats a folder whose parent is gone as top-level', () => {
-    const orphan: Folder = { id: newId(), name: 'Orphan', color: 'mint', parentId: newId(), createdAt: 1 };
+    const orphan: Folder = { id: newId(), name: 'Orphan', color: 'mint', parentId: newId(), createdAt: 1, updatedAt: 1 };
     folderStore.put(orphan);
     expect(childFolders(folderStore.all(), null).map((f) => f.id)).toContain(orphan.id);
     expect(folderPath(folderStore.all(), orphan.id).map((f) => f.id)).toEqual([orphan.id]);
@@ -178,6 +178,26 @@ describe('folders', () => {
     // A blank name and a missing folder refuse too.
     expect(renameFolder(biology.id, '   ')).toBe(false);
     expect(renameFolder('zzzzzz', 'New name')).toBe(false);
+  });
+
+  it('stamps updatedAt on create and rename, and backfills it from createdAt', () => {
+    const folder = createFolder('Stamped')!;
+    expect(folder.updatedAt).toBe(folder.createdAt);
+    expect(renameFolder(folder.id, 'Restamped')).toBe(true);
+    expect(folderStore.get(folder.id)?.updatedAt).toBeGreaterThanOrEqual(folder.createdAt);
+    // A folder saved before updatedAt existed counts as changed when it was made.
+    expect(parseFolder({ id: newId(), name: 'Old', createdAt: 42 })?.updatedAt).toBe(42);
+  });
+
+  it('stamps updatedAt on every folder change, moves included, and not on a no-op', () => {
+    const folder: Folder = { id: newId(), name: 'Moved', color: 'mint', parentId: null, createdAt: 5, updatedAt: 5 };
+    folderStore.put(folder);
+    folderStore.change(folder.id, (f) => f);
+    expect(folderStore.get(folder.id)?.updatedAt).toBe(5);
+    const parent = createFolder('Parent')!;
+    folderStore.change(folder.id, (f) => ({ ...f, parentId: parent.id }));
+    expect(folderStore.get(folder.id)?.parentId).toBe(parent.id);
+    expect(folderStore.get(folder.id)?.updatedAt).toBeGreaterThan(5);
   });
 
   it('rejects junk folders and defaults a bad colour', () => {
