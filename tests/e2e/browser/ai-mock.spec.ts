@@ -19,7 +19,7 @@ test('the app uses a local OpenAI-compatible server for discovery, text, tools, 
   await page.getByRole('button', { name: 'Make mock-text the default' }).click();
   await page.goto('/#/ask');
   await page.getByLabel('Message').fill('Cells');
-  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await page.getByRole('group', { name: 'Make something' }).getByRole('button', { name: 'Notes', exact: true }).click();
   await expect(page.getByText('Mock reply.', { exact: true }).first()).toBeVisible();
 
   // A tool call: Ask AI offers list_sets, the mock returns a call, and the
