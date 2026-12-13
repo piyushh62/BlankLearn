@@ -25,6 +25,40 @@ function rawValue(key: string): Promise<string | null> {
   });
 }
 
+function putRaw(key: string, value: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(DB_NAME);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('entries', 'readwrite');
+      tx.objectStore('entries').put({ key, value });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+
+/**
+ * The library epoch currently stored for this database, read from the
+ * synchronous record. Journal fixtures that must replay (or must be turned
+ * away for their own reason, not the epoch rule) stamp this value; an
+ * unstamped entry counts as epoch 0 and is skipped once a replace has
+ * advanced the stored epoch.
+ */
+function currentEpoch(): number {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem('blanklearn:epoch:v1') ?? 'null');
+    const epoch = (parsed as { epoch?: unknown } | null)?.epoch;
+    return typeof epoch === 'number' ? epoch : 0;
+  } catch {
+    return 0;
+  }
+}
+
 describe('mergeStoredText', () => {
   const row = (id: string, text = id) => ({ id, text });
   const text = (rows: unknown[]) => JSON.stringify(rows);
@@ -178,7 +212,7 @@ describe('clientStorage (#275)', () => {
     expect(storage.clientStorage.getItem(NOTES_KEY)).toBeNull();
 
     const supersededWrite = 'blanklearn-journal:v1:testwriter:superseded';
-    localStorage.setItem(supersededWrite, JSON.stringify({ v: 1, writer: 'testwriter', seq: 3, time: Date.now(), op: 'put', key: NOTES_KEY, value: legacyJson, base: null }));
+    localStorage.setItem(supersededWrite, JSON.stringify({ v: 1, writer: 'testwriter', seq: 3, time: Date.now(), op: 'put', key: NOTES_KEY, value: legacyJson, base: null, epoch: currentEpoch() }));
     expect(await restoreFullBackup(backup!, storage.clientStorage)).toBe(true);
     expect(localStorage.getItem(supersededWrite)).toBeNull();
     await storage.flushClientStorage();
@@ -207,7 +241,7 @@ describe('clientStorage (#275)', () => {
     // A journaled save interrupted after deleting one note keeps that deletion:
     // its stored merge base proves note0001 was deliberately removed, not unseen.
     const interruptedEdit = 'blanklearn-journal:v1:testwriter:1';
-    localStorage.setItem(interruptedEdit, JSON.stringify({ v: 1, writer: 'testwriter', seq: 1, time: 1, op: 'patch', key: NOTES_KEY, upserts: [], removeIds: ['note0001'], order: ['note0002'] }));
+    localStorage.setItem(interruptedEdit, JSON.stringify({ v: 1, writer: 'testwriter', seq: 1, time: 1, op: 'patch', key: NOTES_KEY, upserts: [], removeIds: ['note0001'], order: ['note0002'], epoch: currentEpoch() }));
     vi.resetModules();
     const fourth = await import('../../src/client/clientStorage');
     await fourth.initClientStorage();
@@ -217,7 +251,7 @@ describe('clientStorage (#275)', () => {
     // Removing the last record removes the whole key, so the journal operation
     // itself is the only deletion evidence. It still replays after a reload.
     const interruptedDelete = 'blanklearn-journal:v1:testwriter:2';
-    localStorage.setItem(interruptedDelete, JSON.stringify({ v: 1, writer: 'testwriter', seq: 2, time: 2, op: 'remove', key: NOTES_KEY }));
+    localStorage.setItem(interruptedDelete, JSON.stringify({ v: 1, writer: 'testwriter', seq: 2, time: 2, op: 'remove', key: NOTES_KEY, epoch: currentEpoch() }));
     vi.resetModules();
     const fifth = await import('../../src/client/clientStorage');
     await fifth.initClientStorage();
@@ -228,7 +262,7 @@ describe('clientStorage (#275)', () => {
     // A fresh journal from another live tab is replayed for durability and then
     // removed: it is already durable, so keeping it would replay it forever.
     const activeWrite = 'blanklearn-journal:v1:otherwriter:1';
-    localStorage.setItem(activeWrite, JSON.stringify({ v: 1, writer: 'otherwriter', seq: 1, time: Date.now(), op: 'put', key: 'blanklearn:settings:v1', value: 'active', base: null }));
+    localStorage.setItem(activeWrite, JSON.stringify({ v: 1, writer: 'otherwriter', seq: 1, time: Date.now(), op: 'put', key: 'blanklearn:settings:v1', value: 'active', base: null, epoch: currentEpoch() }));
     vi.resetModules();
     const sixth = await import('../../src/client/clientStorage');
     await sixth.initClientStorage();
@@ -262,7 +296,7 @@ describe('clientStorage (#275)', () => {
     // If replay itself keeps failing, the entries already saved in IndexedDB
     // still open; the pending journal stays for a later successful launch.
     const failedWrite = 'blanklearn-journal:v1:testwriter:failed';
-    localStorage.setItem(failedWrite, JSON.stringify({ v: 1, writer: 'testwriter', seq: 4, time: 4, op: 'put', key: 'blanklearn:settings:v1', value: 'recovered', base: 'active' }));
+    localStorage.setItem(failedWrite, JSON.stringify({ v: 1, writer: 'testwriter', seq: 4, time: 4, op: 'put', key: 'blanklearn:settings:v1', value: 'recovered', base: 'active', epoch: currentEpoch() }));
     let failReplayTransactions = false;
     const realTransaction = IDBDatabase.prototype.transaction;
     const replaySpy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
@@ -378,7 +412,7 @@ describe('clientStorage verification (#275, #286)', () => {
     const otherSlot = 'blanklearn-journal:v1:othertab1:blanklearn%3Anotes%3Av1';
     localStorage.setItem(
       otherSlot,
-      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'put', key: NOTES_KEY, value: '[{"id":"note9999","body":"resurrect"}]', base: null })
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'put', key: NOTES_KEY, value: '[{"id":"note9999","body":"resurrect"}]', base: null, epoch: currentEpoch() })
     );
 
     const { deleteAllData } = await import('../../src/client/backup');
@@ -424,7 +458,7 @@ describe('clientStorage verification (#275, #286)', () => {
     // A crashed tab's older patch for the same row replays on the next launch.
     localStorage.setItem(
       'blanklearn-journal:v1:othertab1:blanklearn%3Areplay-guard%3Av1',
-      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'patch', key: KEY, upserts: [row('stale', 1000)], removeIds: [], order: ['replayrow1'] })
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'patch', key: KEY, upserts: [row('stale', 1000)], removeIds: [], order: ['replayrow1'], epoch: currentEpoch() })
     );
     vi.resetModules();
     const restarted = await import('../../src/client/clientStorage');
@@ -564,7 +598,7 @@ describe('journal replay vs newer committed rows (W3-03)', () => {
     await storage.flushClientStorage();
     localStorage.setItem(
       'blanklearn-journal:v1:othertab1:blanklearn%3Areplaydel2%3Av1',
-      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: journalTime, op: 'patch', key: KEY, upserts: [], removeIds: ['rowdel0002'], order: [] })
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: journalTime, op: 'patch', key: KEY, upserts: [], removeIds: ['rowdel0002'], order: [], epoch: currentEpoch() })
     );
     vi.resetModules();
     const restarted = await import('../../src/client/clientStorage');
@@ -584,7 +618,7 @@ describe('journal replay vs newer committed rows (W3-03)', () => {
     await storage.flushClientStorage();
     localStorage.setItem(
       'blanklearn-journal:v1:othertab1:blanklearn%3Areplaydel3%3Av1',
-      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'patch', key: KEY, upserts: [], removeIds: ['rowdel0003'], order: [] })
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'patch', key: KEY, upserts: [], removeIds: ['rowdel0003'], order: [], epoch: currentEpoch() })
     );
     vi.resetModules();
     const restarted = await import('../../src/client/clientStorage');
@@ -694,6 +728,62 @@ describe('library epoch (D2) and oversize markers (D3)', () => {
     expect(localStorage.getItem(staleSlot)).toBeNull();
     expect(localStorage.getItem(currentSlot)).toBeNull();
     restarted.clientStorage.removeItem('blanklearn:epochsettings:v1');
+    await restarted.flushClientStorage();
+  }, 30_000);
+
+  it('replay skips an unstamped pre-epoch entry after a library replace (D2)', async () => {
+    const KEY = 'blanklearn:unstampedreplaced:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    storage.clientStorage.setItem(KEY, '[{"id":"rowone1","body":"before"}]');
+    await storage.flushClientStorage();
+
+    const { deleteAllData } = await import('../../src/client/backup');
+    deleteAllData(storage.clientStorage);
+    await storage.flushClientStorage();
+    expect(await rawValue(KEY)).toBeNull();
+
+    // A journal from before epochs existed carries no stamp. Once a replace
+    // has advanced the stored epoch it counts as epoch 0, so replaying it
+    // must not resurrect the replaced library.
+    const slot = 'blanklearn-journal:v1:preepoch01:blanklearn%3Aunstampedreplaced%3Av1';
+    localStorage.setItem(
+      slot,
+      JSON.stringify({ v: 1, writer: 'preepoch01', seq: 1, time: Date.now(), op: 'put', key: KEY, value: '[{"id":"ghost001","body":"resurrect"}]', base: null })
+    );
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(restarted.clientStorage.getItem(KEY)).toBeNull();
+    expect(await rawValue(KEY)).toBeNull();
+    expect(localStorage.getItem(slot)).toBeNull();
+  }, 30_000);
+
+  it('replay still applies an unstamped pre-epoch entry while the stored epoch is 0 (D2)', async () => {
+    const KEY = 'blanklearn:unstampedzero:v1';
+    // Earlier tests advanced the stored epoch; put both epoch records back
+    // to 0 so the unstamped entry belongs to the current library.
+    localStorage.setItem('blanklearn:epoch:v1', JSON.stringify({ epoch: 0, writer: 'testwriter' }));
+    await putRaw('__blanklearn_epoch_v1', JSON.stringify({ epoch: 0, writer: 'testwriter' }));
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const base = '[{"id":"rowone001","body":"base"}]';
+    storage.clientStorage.setItem(KEY, base);
+    await storage.flushClientStorage();
+
+    const slot = 'blanklearn-journal:v1:preepoch01:blanklearn%3Aunstampedzero%3Av1';
+    localStorage.setItem(
+      slot,
+      JSON.stringify({ v: 1, writer: 'preepoch01', seq: 1, time: Date.now(), op: 'put', key: KEY, value: '[{"id":"rowone001","body":"replayed"}]', base })
+    );
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(restarted.clientStorage.getItem(KEY)).toBe('[{"id":"rowone001","body":"replayed"}]');
+    expect(localStorage.getItem(slot)).toBeNull();
+    restarted.clientStorage.removeItem(KEY);
     await restarted.flushClientStorage();
   }, 30_000);
 

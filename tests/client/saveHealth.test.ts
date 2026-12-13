@@ -78,6 +78,38 @@ describe('saveHealth (#193)', () => {
     expect(oversizeKind()).toBeNull();
   });
 
+  it('Retry clears a quota banner that replaced an oversize one once nothing is pending', () => {
+    reportOversize('blanklearn:notes:v1');
+    expect(currentSaveProblem()).toBe('oversize');
+    const store = memoryStore();
+    store.setFull(true);
+    // A later refusal replaces the oversize banner with a quota one.
+    expect(persist('blanklearn:settings:v1', () => '{}', undefined, store)).toBe(false);
+    expect(currentSaveProblem()).toBe('quota');
+
+    store.setFull(false);
+    expect(retryUnsaved(store)).toBe(true);
+    expect(store.data.get('blanklearn:settings:v1')).toBe('{}');
+    // Nothing is left waiting, so the quota banner clears too, not only an
+    // oversize one.
+    expect(currentSaveProblem()).toBeNull();
+    expect(oversizeKind()).toBeNull();
+  });
+
+  it('Retry keeps the banner while a write is still pending', () => {
+    reportOversize('blanklearn:notes:v1');
+    const store = memoryStore();
+    store.setFull(true);
+    expect(persist('blanklearn:settings:v1', () => '{}', undefined, store)).toBe(false);
+    expect(currentSaveProblem()).toBe('quota');
+
+    // Still full: nothing lands, so the banner stays up.
+    expect(retryUnsaved(store)).toBe(false);
+    expect(currentSaveProblem()).toBe('quota');
+    expect(oversizeKind()).toBe('note');
+    expect(unsavedEntries()).toEqual({ 'blanklearn:settings:v1': '{}' });
+  });
+
   it('reports no storage as blocked, and forgets a write whose data was deleted', () => {
     expect(persist('blanklearn:recent:v1', () => '[]', undefined, null)).toBe(false);
     expect(currentSaveProblem()).toBe('blocked');

@@ -967,8 +967,9 @@ async function migrateLocalStorage(db: IDBDatabase): Promise<void> {
   for (const { entry } of journaled) {
     // Entries stamped with an older epoch than the stored one belong to a
     // library that was replaced (D2): replaying them would resurrect it.
-    // Entries from before epochs existed carry no stamp and still replay.
-    if (typeof entry.epoch === 'number' && entry.epoch < storedEpochRecord.epoch) continue;
+    // Entries from before epochs existed carry no stamp: they count as epoch 0,
+    // so they still replay until the first replace and never after it.
+    if ((typeof entry.epoch === 'number' ? entry.epoch : 0) < storedEpochRecord.epoch) continue;
     // A leftover oversize marker (D3) applies nothing; it reports through
     // saveHealth that a large item may not have saved before the close.
     if (entry.op === 'oversize') {

@@ -90,9 +90,10 @@ export function forgetWrite(key: string): void {
 export function retryUnsaved(store: StorageLike | null = defaultStorage()): boolean {
   for (const [key, write] of [...pending]) persist(key, write.value, write.onSaved, store);
   // An oversize marker holds nothing to retry; pressing Retry acknowledges it.
-  if (pending.size === 0 && oversizeKeys.length > 0) {
+  // With nothing left waiting, any banner (even a later quota one) clears.
+  if (pending.size === 0) {
     oversizeKeys.length = 0;
-    if (problem === 'oversize') setProblem(null);
+    setProblem(null);
   }
   return pending.size === 0;
 }
