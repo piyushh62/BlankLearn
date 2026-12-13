@@ -1,4 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer as createApiServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer, loadConfigFromFile, type ViteDevServer } from 'vite';
 import { describe, expect, it } from 'vitest';
@@ -39,6 +42,11 @@ describe('dev API proxy', () => {
     const apiPort = await listen(api);
     const previousPort = process.env.PORT;
     let vite: ViteDevServer | undefined;
+    // The dev optimizer writes to cacheDir; with the default it would clear
+    // the developer's finished prebundle (node_modules/.vite/deps) and leak
+    // a deps_temp_* folder when this short-lived server closes first. The
+    // proxy check never loads a page, so no discovery or prebundle is needed.
+    const cacheDir = await mkdtemp(join(tmpdir(), 'blanklearn-devproxy-'));
 
     try {
       process.env.PORT = String(apiPort);
@@ -51,6 +59,8 @@ describe('dev API proxy', () => {
       if (!loaded) throw new Error('expected vite.config.ts to load');
       vite = await createViteServer({
         configFile: false,
+        cacheDir,
+        optimizeDeps: { noDiscovery: true, include: [] },
         root: ROOT,
         logLevel: 'silent',
         plugins: loaded.config.plugins,
@@ -70,6 +80,7 @@ describe('dev API proxy', () => {
     } finally {
       await vite?.close();
       await close(api);
+      await rm(cacheDir, { recursive: true, force: true });
       if (previousPort === undefined) delete process.env.PORT;
       else process.env.PORT = previousPort;
     }
