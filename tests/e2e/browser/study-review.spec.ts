@@ -1,0 +1,84 @@
+import { expect, test, type Page } from '@playwright/test';
+import { createSetViaHome, openMode, setHash, silence } from './study-helpers';
+
+/**
+ * A card missed today is scheduled tomorrow (FSRS minimum interval is one
+ * day), so no same-day UI action can make it due. These specs fast-forward
+ * the page clock (the app reads Date.now() for its day number) to stand in
+ * for the learner returning later, then drive everything through the UI.
+ */
+const DAY_MS = 86_400_000;
+
+async function missFirstCardInFlashcards(page: Page, setId: string) {
+  await openMode(page, setId, 'flashcards');
+  await expect(page.locator('button.flash-card')).toBeVisible();
+  await page.locator('button.flash-card').click();
+  await page.getByRole('button', { name: /Again/ }).click();
+}
+
+async function answerReview(page: Page, text: string) {
+  const input = page.locator('form.learn-written .learn-input');
+  await input.fill(text);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.learn-feedback')).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await silence(page);
+});
+
+test('nothing due shows the empty state and no sidebar badge', async ({ page }) => {
+  const { setId } = await createSetViaHome(page);
+  await page.goto(`/${setHash(setId)}`);
+  await expect(page.getByText(/Due today 0/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Review due \(\d+\)/ })).toHaveCount(0);
+
+  await page.goto('/#/review');
+  await expect(page.getByRole('heading', { name: 'Nothing due today.' })).toBeVisible();
+});
+
+test('a card missed today is due when the learner returns, and clears when reviewed', async ({ page }) => {
+  await page.clock.install();
+  const { setId } = await createSetViaHome(page);
+  await missFirstCardInFlashcards(page, setId);
+  await page.goto(`/${setHash(setId)}`);
+  await expect(page.getByText(/Due today 0/)).toBeVisible();
+
+  // Two days later the missed cloze card is due everywhere it is counted.
+  await page.clock.setSystemTime(new Date(Date.now() + 2 * DAY_MS));
+  await page.goto(`/${setHash(setId)}`);
+  await expect(page.getByRole('button', { name: 'Review due (1)' })).toBeVisible();
+  await expect(page.getByText(/Due today 1/)).toBeVisible();
+  await page.goto('/#/study');
+  await expect(page.locator('main')).toContainText('1 card due for review');
+
+  // Review it: the cloze card asks for its term.
+  await page.goto('/#/review');
+  await expect(page.locator('#review-prompt')).toContainText('Plants use');
+  await answerReview(page, 'chlorophyll');
+  await expect(page.locator('.learn-feedback')).toContainText('Right.');
+  await page.getByRole('button', { name: /Continue/ }).click();
+  await expect(page.getByRole('heading', { name: 'Review done: 1 of 1 right.' })).toBeVisible();
+
+  await page.reload();
+  await page.goto('/#/review');
+  await expect(page.getByRole('heading', { name: 'Nothing due today.' })).toBeVisible();
+});
+
+test('a review answered wrong shows the answer and comes back tomorrow, not today', async ({ page }) => {
+  await page.clock.install();
+  const { setId } = await createSetViaHome(page);
+  await missFirstCardInFlashcards(page, setId);
+
+  await page.clock.setSystemTime(new Date(Date.now() + 2 * DAY_MS));
+  await page.goto('/#/review');
+  await expect(page.locator('#review-prompt')).toContainText('Plants use');
+  await answerReview(page, 'banana');
+  await expect(page.locator('.learn-feedback')).toContainText('chlorophyll');
+  await page.getByRole('button', { name: /Continue/ }).click();
+  await expect(page.getByRole('heading', { name: 'Review done: 0 of 1 right.' })).toBeVisible();
+
+  await page.reload();
+  await page.goto('/#/review');
+  await expect(page.getByRole('heading', { name: 'Nothing due today.' })).toBeVisible();
+});
