@@ -553,3 +553,101 @@ describe('AI chat helpers', () => {
     expect(parseChat('nope')).toEqual([]);
   });
 });
+
+// D4: a server that refuses max_tokens before any reply bytes gets exactly one
+// retry with max_completion_tokens (same value), remembered per connection+model
+// for the rest of the tab session. Each test uses fresh model names because the
+// memory lives in the providers module for the whole test file.
+describe('max_tokens refused (D4)', () => {
+  const MAXTOK_ERR = "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.";
+  const refused = (message = MAXTOK_ERR) => () => new Response(JSON.stringify({ error: { message } }), { status: 400 });
+  const ok = () => sseResponse(['data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]\n\n']);
+
+  function scripted(responses: Array<() => Response>) {
+    const bodies: any[] = [];
+    let n = 0;
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return responses[Math.min(n++, responses.length - 1)]!();
+    });
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, bodies, calls: fetchImpl };
+  }
+  async function drain(req: ChatRequest, fetchImpl: typeof fetch): Promise<string> {
+    let text = '';
+    for await (const chunk of streamChat(req, undefined, fetchImpl, async () => {})) text += chunk;
+    return text;
+  }
+  const orReq = (model: string): ChatRequest => ({ ...base, provider: 'openrouter', model, maxTokens: 4321 });
+
+  it('retries once with max_completion_tokens at the same value, and the reply succeeds (OpenRouter)', async () => {
+    const s = scripted([refused(), ok]);
+    await expect(drain(orReq('d4a/model-1'), s.fetchImpl)).resolves.toBe('Hi');
+    expect(s.calls).toHaveBeenCalledTimes(2);
+    expect(s.bodies[0]).toMatchObject({ max_tokens: 4321 });
+    expect(s.bodies[1]).toMatchObject({ max_completion_tokens: 4321 });
+    expect(s.bodies[1]).not.toHaveProperty('max_tokens');
+  });
+
+  it('does the same on a custom OpenAI-compatible server', async () => {
+    const s = scripted([refused(), ok]);
+    const req: ChatRequest = { ...base, provider: 'custom', model: 'd4d/model-1', baseUrl: 'http://localhost:9999/v1', maxTokens: 4321 };
+    await expect(drain(req, s.fetchImpl)).resolves.toBe('Hi');
+    expect(s.calls).toHaveBeenCalledTimes(2);
+    expect(s.bodies[1]).toMatchObject({ max_completion_tokens: 4321 });
+    expect(s.bodies[1]).not.toHaveProperty('max_tokens');
+  });
+
+  it('sends max_completion_tokens directly on the next request to the same connection and model', async () => {
+    const s = scripted([refused(), ok, ok]);
+    const req = orReq('d4b/model-1');
+    await drain(req, s.fetchImpl);
+    const again = await drain(req, s.fetchImpl);
+    expect(again).toBe('Hi');
+    // One fetch for the second request, already using the remembered parameter.
+    expect(s.calls).toHaveBeenCalledTimes(3);
+    expect(s.bodies[2]).toMatchObject({ max_completion_tokens: 4321 });
+    expect(s.bodies[2]).not.toHaveProperty('max_tokens');
+  });
+
+  it('still sends max_tokens for a different model on the same connection', async () => {
+    const s = scripted([refused(), ok, ok]);
+    await drain(orReq('d4c/model-1'), s.fetchImpl);
+    await drain(orReq('d4c/model-2'), s.fetchImpl);
+    expect(s.calls).toHaveBeenCalledTimes(3);
+    expect(s.bodies[2]).toMatchObject({ max_tokens: 4321 });
+    expect(s.bodies[2]).not.toHaveProperty('max_completion_tokens');
+  });
+
+  it('scopes the memory to the connection: the same model elsewhere still sends max_tokens', async () => {
+    const s = scripted([refused(), ok]);
+    await drain(orReq('d4e/shared-1'), s.fetchImpl);
+    const other = scripted([ok]);
+    const req: ChatRequest = { ...base, provider: 'custom', model: 'd4e/shared-1', baseUrl: 'http://localhost:9997/v1', maxTokens: 4321 };
+    await drain(req, other.fetchImpl);
+    expect(other.calls).toHaveBeenCalledTimes(1);
+    expect(other.bodies[0]).toMatchObject({ max_tokens: 4321 });
+    expect(other.bodies[0]).not.toHaveProperty('max_completion_tokens');
+  });
+
+  it('retries only once when the refusal repeats, and never shows the key', async () => {
+    const s = scripted([refused(`${MAXTOK_ERR} (key ${KEY})`)]);
+    const err = await drain(orReq('d4g/model-1'), s.fetchImpl).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiError);
+    expect((err as AiError).message).not.toContain(KEY);
+    expect(s.calls).toHaveBeenCalledTimes(2);
+    expect(s.bodies[1]).toMatchObject({ max_completion_tokens: 4321 });
+    expect(s.bodies[1]).not.toHaveProperty('max_tokens');
+  });
+
+  it('does not retry any other 400, and never shows the key', async () => {
+    const plain = scripted([refused('bad request: unknown model')]);
+    await expect(drain(orReq('d4f/model-1'), plain.fetchImpl)).rejects.toThrow(/\(400\)/);
+    expect(plain.calls).toHaveBeenCalledTimes(1);
+
+    const echo = scripted([refused(`bad request near ${KEY}`)]);
+    const err = await drain(orReq('d4f/model-2'), echo.fetchImpl).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiError);
+    expect((err as AiError).message).not.toContain(KEY);
+    expect(echo.calls).toHaveBeenCalledTimes(1);
+  });
+});

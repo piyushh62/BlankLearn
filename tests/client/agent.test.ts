@@ -364,6 +364,78 @@ describe('the tool loop (AI-4)', () => {
     expect(ran).not.toHaveBeenCalled();
   });
 
+  // D5: a stream that ends cleanly with no finish reason and no [DONE] marker.
+  it('finishes a text-only reply whose stream ends unterminated, marked unterminated (D5)', async () => {
+    const p = provider([[data({ choices: [{ delta: { content: 'Partial answer' } }] })]]);
+    const result = await runAgent(req('openai'), async () => [], new AbortController().signal, {}, p.fetchImpl);
+    expect(result.stopped).toBe('unterminated');
+    expect(result.turns).toEqual([{ role: 'assistant', content: 'Partial answer' }]);
+  });
+
+  it('still fails a reply with a started tool call whose stream ends unterminated, running no tools (D5)', async () => {
+    const ran = vi.fn(async () => ({}));
+    const p = provider([
+      [
+        data({ choices: [{ delta: { content: 'Checking.' } }] }),
+        data({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'list_sets', arguments: '{}' } }] } }] })
+      ]
+    ]);
+    await expect(runAgent(req('openai'), ran, new AbortController().signal, {}, p.fetchImpl)).rejects.toThrow(/stopped mid-reply/);
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('still fails an empty unterminated stream (D5)', async () => {
+    const p = provider([[]]);
+    await expect(runAgent(req('openai'), async () => [], new AbortController().signal, {}, p.fetchImpl)).rejects.toThrow(/stopped mid-reply|empty/i);
+  });
+
+  it('leaves a properly terminated stream unchanged, never unterminated (D5)', async () => {
+    const done = provider([say('All done.')]);
+    const result = await runAgent(req('openai'), async () => [], new AbortController().signal, {}, done.fetchImpl);
+    expect(result.stopped).toBe('done');
+    expect(result.stopped).not.toBe('unterminated');
+    // A finish reason with no [DONE] marker is terminated too.
+    const finished = provider([
+      [data({ choices: [{ delta: { content: 'Also done.' } }] }), data({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+    ]);
+    const second = await runAgent(req('openai'), async () => [], new AbortController().signal, {}, finished.fetchImpl);
+    expect(second.stopped).toBe('done');
+    expect(second.turns).toEqual([{ role: 'assistant', content: 'Also done.' }]);
+  });
+
+  it('notes an unterminated reply in stopNote (D5)', () => {
+    // Cast: the 'unterminated' stop reason does not exist on the base union yet.
+    expect((stopNote as (s: string) => string)('unterminated')).toBe('The server ended this reply without saying it was finished, so it may be cut off.');
+  });
+
+  it('retries a refused max_tokens once with max_completion_tokens through the agent (D4)', async () => {
+    const bodies: any[] = [];
+    let n = 0;
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      n += 1;
+      if (n === 1) {
+        return new Response(
+          JSON.stringify({ error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." } }),
+          { status: 400 }
+        );
+      }
+      return sse(say('Answered.'));
+    });
+    const result = await runAgent(
+      req('openrouter', { model: 'd4-run/model-1', maxTokens: 2048 }),
+      async () => [],
+      new AbortController().signal,
+      {},
+      fetchImpl as unknown as typeof fetch
+    );
+    expect(result.stopped).toBe('done');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toMatchObject({ max_tokens: 2048 });
+    expect(bodies[1]).toMatchObject({ max_completion_tokens: 2048 });
+    expect(bodies[1]).not.toHaveProperty('max_tokens');
+  });
+
   it('shortens only the oldest tool results once a run holds a lot of them', () => {
     const turns: AgentTurn[] = ['a', 'b', 'c'].map((id) => ({ role: 'tool', callId: id, name: 'get_set', content: id.repeat(MAX_TOOL_HISTORY_CHARS / 2) }));
     const sent = shortenOldResults(turns).map((t) => t.content);
