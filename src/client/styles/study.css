@@ -23,10 +23,12 @@
 .study-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .study-chip:disabled { color: var(--fg-3); cursor: not-allowed; opacity: 0.65; }
 .study-chip:disabled .nav-icon { color: var(--fg-3); }
-/* On a phone the Home chips scroll sideways instead of wrapping tall. */
-.study-chips.is-scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
-.study-chips.is-scroll::-webkit-scrollbar { display: none; }
-.study-chips.is-scroll .study-chip { flex: none; }
+/* On a phone the Home chips scroll sideways instead of wrapping tall; wider screens show them all. */
+@media (max-width: 640px) {
+  .study-chips.is-scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .study-chips.is-scroll::-webkit-scrollbar { display: none; }
+  .study-chips.is-scroll .study-chip { flex: none; }
+}
 
 /* ── Compact mode cards (hubs) ─────────────────────────────────────── */
 
@@ -39,14 +41,15 @@
   min-height: 118px; padding: 12px; border: 1px solid var(--line); background: var(--stage);
   color: var(--fg); font: inherit; text-align: left; cursor: pointer;
 }
-.study-card:hover:not(:disabled) { border-color: var(--c, var(--line-strong)); background: var(--card); }
+.study-card:hover:not(:disabled) { border-color: var(--c, var(--line-strong)); background: var(--soft, var(--card)); }
+.study-card .mode-block { width: 30px; height: 30px; }
+.study-card:disabled .mode-block { background: var(--line-strong); }
 .study-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .study-card:disabled { cursor: not-allowed; }
 .study-card:disabled .study-card-name, .study-card:disabled .study-card-blurb { color: var(--fg-3); }
 .study-card.is-disabled { border-style: dashed; }
 .study-card-top { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; }
-.study-card-top .nav-icon { color: var(--c, var(--fg-2)); }
-.study-card-method { font: 500 10px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-3); }
+.study-card-method { margin-bottom: 4px; font: 500 10px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-3); }
 .study-card-name { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .study-card-blurb { font-size: 12px; line-height: 1.35; color: var(--fg-2); }
 .study-card-stat { margin-top: auto; padding-top: 6px; font-size: 12px; color: var(--fg-2); }
@@ -73,9 +76,19 @@
 .home-continue { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); background: var(--card); }
 .home-continue-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
 .home-continue-title { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
-.home-continue .study-chips { margin-top: 10px; }
-.home-ways { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 14px; }
-.home-ways-label { font: 500 11px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-3); }
+.home-continue .study-chips { margin-top: 4px; }
+.home-continue-label { margin: 12px 0 0; font: 500 10px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-3); }
+.home-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.home-way {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px 16px;
+  border: 1px solid var(--line); background: var(--stage); color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+}
+.home-way:hover { background: var(--card); border-color: var(--line-strong); }
+.home-way:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.home-way-blocks { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.home-way-blocks .mode-block { width: 24px; height: 24px; }
+.home-way-blocks .mode-block .nav-icon { width: 14px; height: 14px; }
+.home-way-name { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 
 /* ── Content homes (#/notes, #/sets, #/quizzes, #/presentations) ───── */
 
@@ -105,5 +118,6 @@
   .study-card { min-height: 104px; padding: 10px; }
   .study-card-name { font-size: 14px; }
   .study-card-blurb { display: none; }
+  .home-ways { grid-template-columns: minmax(0, 1fr); }
   .lib-study-menu { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(72px + env(safe-area-inset-bottom)); }
 }

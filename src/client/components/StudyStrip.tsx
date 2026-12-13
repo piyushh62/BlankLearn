@@ -134,7 +134,7 @@ export function StudyChips({ cards, modes, onOpen, cardsUnknown, scroll, label =
           <button
             key={mode.id}
             type="button"
-            className={`study-chip c-${MODE_COLOR[mode.id]}`}
+            className={`study-chip ${MODE_COLOR[mode.id]}`}
             disabled={disabled}
             title={shortfall ?? undefined}
             aria-label={shortfall ? `${mode.label}: ${shortfall}` : mode.label}
@@ -174,16 +174,18 @@ export function StudyModeCards({ cards, modes, onOpen, statOf, unavailable, labe
           <li key={mode.id}>
             <button
               type="button"
-              className={`study-card c-${MODE_COLOR[mode.id]}${disabled ? ' is-disabled' : ''}`}
+              className={`study-card ${MODE_COLOR[mode.id]}${disabled ? ' is-disabled' : ''}`}
               disabled={disabled}
               aria-label={shortfall ? `${mode.label}: ${shortfall}` : undefined}
               onClick={() => onOpen(mode.id)}
             >
               <span className="study-card-top">
-                <NavIcon name={mode.id} />
-                <span className="study-card-method">{mode.method}</span>
+                <span className="mode-block" aria-hidden="true">
+                  <NavIcon name={mode.id} />
+                </span>
               </span>
               <span className="study-card-name">{mode.label}</span>
+              <span className="study-card-method">{mode.method}</span>
               <span className="study-card-blurb">{mode.blurb}</span>
               {shortfall ? (
                 <span className="study-card-stat is-short">{shortfall}</span>

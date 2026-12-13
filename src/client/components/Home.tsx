@@ -3,7 +3,8 @@ import { childFolders, folderStore } from '../folders';
 import { noteStore, noteTitle, type Note } from '../notes';
 import { quizStore, type Quiz } from '../quizzes';
 import { deckStore, type Deck } from '../decks';
-import type { StudyModeId } from '../modes';
+import { GAME_MODE_IDS, STUDY_MODE_IDS, type StudyModeId } from '../modes';
+import { MODE_COLOR } from './StudySet';
 import { StudyChips } from './StudyStrip';
 import type { RecentQuiz } from '../recent';
 import type { IconName } from './NavIcon';
@@ -262,22 +263,40 @@ export default function Home(props: Props) {
                 <p className="meta">
                   {top.meta} · {when(top.at)}
                 </p>
-                <StudyChips cards={[]} cardsUnknown scroll label={`Study ${top.title}`} onOpen={openMode} />
+                <p className="home-continue-label">Study</p>
+                <StudyChips cards={[]} cardsUnknown scroll modes={STUDY_MODE_IDS} label={`Study ${top.title}`} onOpen={openMode} />
+                <p className="home-continue-label">Play</p>
+                <StudyChips cards={[]} cardsUnknown scroll modes={GAME_MODE_IDS} label={`Play ${top.title}`} onOpen={openMode} />
               </section>
               {(props.onGoStudy || props.onGoGames) && (
-                <div className="home-ways">
-                  <span className="home-ways-label">Ways to study</span>
+                <nav className="home-ways" aria-label="Ways to study">
                   {props.onGoStudy && (
-                    <button type="button" className="btn btn-link" onClick={props.onGoStudy}>
-                      Study — five ways in
+                    <button type="button" className="home-way" onClick={props.onGoStudy}>
+                      <span className="home-way-blocks" aria-hidden="true">
+                        {STUDY_MODE_IDS.map((id) => (
+                          <span key={id} className={`mode-block ${MODE_COLOR[id]}`}>
+                            <NavIcon name={id} />
+                          </span>
+                        ))}
+                      </span>
+                      <span className="home-way-name">Study</span>
+                      <span className="meta">Flashcards, learn, test, recall and fill in blanks</span>
                     </button>
                   )}
                   {props.onGoGames && (
-                    <button type="button" className="btn btn-link" onClick={props.onGoGames}>
-                      Games — nine ways to drill
+                    <button type="button" className="home-way" onClick={props.onGoGames}>
+                      <span className="home-way-blocks" aria-hidden="true">
+                        {GAME_MODE_IDS.map((id) => (
+                          <span key={id} className={`mode-block ${MODE_COLOR[id]}`}>
+                            <NavIcon name={id} />
+                          </span>
+                        ))}
+                      </span>
+                      <span className="home-way-name">Games</span>
+                      <span className="meta">Nine games that drill the same cards</span>
                     </button>
                   )}
-                </div>
+                </nav>
               )}
             </>
           );

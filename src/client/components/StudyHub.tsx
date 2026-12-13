@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { STUDY_MODE_IDS, type StudyModeId } from '../modes';
+import { GAME_MODE_IDS, STUDY_MODE_IDS, type StudyModeId } from '../modes';
 import { noteStore, type Note } from '../notes';
 import { dueCount } from '../progress';
 import { loadProgress } from '../studyStore';
@@ -8,7 +8,7 @@ import { quizStore } from '../quizzes';
 import type { RecentQuiz } from '../recent';
 import { pickDefaultSetId } from '../studyNav';
 import { MODES } from './StudySet';
-import { StudyItemChooser, StudyModeCards, useItemCards, type StudyItemChoice } from './StudyStrip';
+import { StudyChips, StudyItemChooser, StudyModeCards, useItemCards, type StudyItemChoice } from './StudyStrip';
 
 /**
  * Which item the hubs study: the learner's pick while it still exists, else
@@ -127,12 +127,14 @@ export default function StudyHub(props: Props) {
           <StudyItemChooser sets={props.sets} notes={notes} quizzes={quizzes} value={choice} onChange={setChoice} />
           <h2 className="study-section-title">Study modes</h2>
           <StudyModeCards cards={cards} modes={STUDY_MODE_IDS} onOpen={open} statOf={statOf} label="Study modes" />
+          <h2 className="study-section-title">Or play a game</h2>
+          <StudyChips cards={cards} modes={GAME_MODE_IDS} onOpen={open} label="Games" />
         </>
       )}
 
       <div className="study-link-row">
         <button type="button" className="btn btn-link" onClick={props.onGoGames}>
-          Play a game instead — Games ({MODES.filter((mode) => mode.kind === 'game').length} ways to practise)
+          All {MODES.filter((mode) => mode.kind === 'game').length} games, with your best scores
         </button>
       </div>
     </section>
