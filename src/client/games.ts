@@ -10,6 +10,11 @@
  */
 
 import type { StudyCard } from '../core/facts';
+import { usableAssembleCards, ASSEMBLE_MIN_CARDS } from './assemble';
+import { buildCrossword, usableCandidates, CROSSWORD_MIN_TERMS } from './crossword';
+import { foldCardKey } from './foldKey';
+import { helixUsableCards, HELIX_MIN_CARDS } from './helix';
+import type { StudyModeId } from './modes';
 
 /** Fewest cards a round needs: one answer plus three distinct distractors. */
 export const GAME_MIN_CARDS = 4;
@@ -112,16 +117,21 @@ export type MemoryTile = { key: string; cardId: string; side: 'term' | 'definiti
 /**
  * Cards usable as Memory pairs: no two share a term or a definition, so
  * every tile text is unique on its side (the same rule Match deals by).
- * Which cards survive a shared term or definition depends on order, as in
- * Match; the deal shuffles first, so tests seed the random.
+ * Sharing is judged on folded text (foldCardKey): terms or definitions
+ * differing only by case, spacing or punctuation are still the same
+ * prompt, and keeping both would deal ambiguous pairs. Which cards
+ * survive a shared term or definition depends on order, as in Match;
+ * the deal shuffles first, so tests seed the random.
  */
 export function distinctMemoryCards(cards: readonly StudyCard[]): StudyCard[] {
   const terms = new Set<string>();
   const definitions = new Set<string>();
   return cards.filter((card) => {
-    if (terms.has(card.term) || definitions.has(card.definition)) return false;
-    terms.add(card.term);
-    definitions.add(card.definition);
+    const termKey = foldCardKey(card.term);
+    const definitionKey = foldCardKey(card.definition);
+    if (terms.has(termKey) || definitions.has(definitionKey)) return false;
+    terms.add(termKey);
+    definitions.add(definitionKey);
     return true;
   });
 }
@@ -129,6 +139,127 @@ export function distinctMemoryCards(cards: readonly StudyCard[]): StudyCard[] {
 /** Whether these cards can field a Memory deal: at least MEMORY_MIN_PAIRS usable pairs. */
 export function memoryEligible(cards: readonly StudyCard[]): boolean {
   return distinctMemoryCards(cards).length >= MEMORY_MIN_PAIRS;
+}
+
+/* ── Per-mode minimums ───────────────────────────────────────────────── */
+
+/** A card as the per-mode minimum checks need it: term and definition, plus id when cards carry one. StudyCards and plain pairs both fit. */
+export type ModeCard = { term: string; definition: string; id?: string };
+
+/** Modes with a card minimum; every other mode opens on any set. */
+export const GATED_GAME_MODES: readonly StudyModeId[] = ['match', 'memory', 'arcade', 'blocks', 'bonds', 'crossword', 'helix', 'truefalse', 'assemble'];
+
+const MODE_LABEL: Partial<Record<StudyModeId, string>> = {
+  match: 'Match',
+  memory: 'Memory',
+  arcade: 'Arcade',
+  blocks: 'Blocks',
+  bonds: 'Bonds',
+  crossword: 'Crossword',
+  helix: 'Helix',
+  truefalse: 'True or false',
+  assemble: 'Assemble'
+};
+
+/**
+ * Why `cards` cannot field `mode`, or null when it can. The AI reads this
+ * (from open_screen and create results) and tops the set up instead of
+ * opening a screen that can only refuse. Minimums mirror the screens:
+ * Match 2 distinct pairs, Memory and Bonds 3, Arcade, Blocks and True or
+ * false a full gameEligible round, Helix and Assemble 3 different cards,
+ * Crossword 3 terms of 2-15 letters (spaces, hyphens and apostrophes
+ * removed, letters only).
+ */
+export function modeShortfall(mode: StudyModeId, cards: readonly ModeCard[]): string | null {
+  const label = MODE_LABEL[mode] ?? mode;
+  // The eligibility helpers want StudyCards; only id, term and definition
+  // are read, so id-less pairs get a positional id each.
+  const list = cards.map((card, i) => ({ id: card.id ?? `mode-card-${i}`, term: card.term, definition: card.definition }));
+  const study = list as unknown as StudyCard[];
+  switch (mode) {
+    case 'match': {
+      // Match deals raw-distinct pairs (Match.tsx distinctPairs), not folded ones.
+      const terms = new Set<string>();
+      const definitions = new Set<string>();
+      const usable = list.filter((card) => {
+        if (terms.has(card.term) || definitions.has(card.definition)) return false;
+        terms.add(card.term);
+        definitions.add(card.definition);
+        return true;
+      }).length;
+      return usable >= 2 ? null : `${label} needs 2 pairs with different terms and definitions; this set has ${usable}`;
+    }
+    case 'memory':
+    case 'bonds': {
+      const usable = distinctMemoryCards(study).length;
+      return usable >= MEMORY_MIN_PAIRS ? null : `${label} needs ${MEMORY_MIN_PAIRS} pairs with different terms and definitions; this set has ${usable}`;
+    }
+    case 'arcade':
+    case 'blocks':
+    case 'truefalse': {
+      if (mode === 'truefalse' && gameEligible(study)) {
+        // The screen also wants that many cards once case twins are folded
+        // together (TRUEFALSE_MIN_CARDS is GAME_MIN_CARDS; truefalse.ts imports this file).
+        const folded = distinctMemoryCards(study).length;
+        return folded >= GAME_MIN_CARDS ? null : `${label} needs ${GAME_MIN_CARDS} cards with different terms and definitions; this set has ${folded}`;
+      }
+      if (gameEligible(study)) return null;
+      const usable = Math.min(
+        new Set(list.map((c) => c.id)).size,
+        new Set(list.map((c) => c.term)).size,
+        new Set(list.map((c) => c.definition)).size
+      );
+      return `${label} needs ${GAME_MIN_CARDS} cards with different terms and definitions; this set has ${usable}`;
+    }
+    // Helix, Assemble and Crossword count by their own screens'
+    // eligibility (distinct folded terms/definitions, tokenisable term,
+    // crossword-fit terms), so the gate never promises a mode the screen
+    // itself would refuse.
+    case 'helix': {
+      const usable = helixUsableCards(study).length;
+      return usable >= HELIX_MIN_CARDS ? null : `${label} needs ${HELIX_MIN_CARDS} different cards; this set has ${usable}`;
+    }
+    case 'assemble': {
+      const usable = usableAssembleCards(study).length;
+      return usable >= ASSEMBLE_MIN_CARDS ? null : `${label} needs ${ASSEMBLE_MIN_CARDS} different cards; this set has ${usable}`;
+    }
+    case 'crossword': {
+      const candidates = usableCandidates(study).candidates;
+      const usable = candidates.length;
+      if (usable < CROSSWORD_MIN_TERMS) {
+        return `Crossword needs ${CROSSWORD_MIN_TERMS} terms of 2-15 letters (letters only; spaces, hyphens and apostrophes are removed); this set has ${usable}`;
+      }
+      // The screen refuses a grid that places too few terms; terms that share
+      // no letters never cross, whatever the deal. A few fixed seeds stand in
+      // for the screen's retries.
+      for (const seed of CROSSWORD_PROBE_SEEDS) {
+        const built = buildCrossword(candidates, seededRandom(seed));
+        if (built && built.entries.length >= CROSSWORD_MIN_TERMS) return null;
+      }
+      return `Crossword needs ${CROSSWORD_MIN_TERMS} terms that share letters so they can cross; these terms do not`;
+    }
+    default:
+      return null;
+  }
+}
+
+const CROSSWORD_PROBE_SEEDS = [1, 2, 3, 4, 5];
+
+/** A small deterministic generator (mulberry32) for the crossword readiness probe. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The gated game modes these cards can already field, in mode order. */
+export function gameModesReady(cards: readonly ModeCard[]): StudyModeId[] {
+  return GATED_GAME_MODES.filter((mode) => modeShortfall(mode, cards) === null);
 }
 
 /**

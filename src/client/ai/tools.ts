@@ -11,7 +11,8 @@
  * them with the learner first (AI-6).
  */
 import { z } from 'zod';
-import type { StudyCard } from '../../core/facts';
+import { extractCards, type StudyCard } from '../../core/facts';
+import { gameModesReady } from '../games';
 import { snapshotSet, suggestNext, summarizeActivity } from '../activity';
 import type { CardPair } from '../cardIO';
 import { summarize } from '../progress';
@@ -138,7 +139,10 @@ const setIdSchema = z.string().regex(/^[0-9a-z]{1,40}$/, 'a set id from list_set
 const folderIdSchema = z.string().regex(/^[a-z0-9]{6,24}$/, 'a folder id from list_library');
 const itemIdSchema = z.string().regex(/^[a-z0-9]{1,40}$/, 'an id from list_library');
 const cardSchema = z.object({ term: z.string().trim().min(1).max(1_000), definition: z.string().trim().min(1).max(1_000) });
-const cardsSchema = z.array(cardSchema).min(1).max(LIMITS.newCards);
+const cardsSchema = z
+  .array(cardSchema)
+  .min(1)
+  .max(LIMITS.newCards, `${LIMITS.newCards} cards at most in one call — split larger lists into several calls, a set holds ${LIMITS.newCards} cards at most`);
 
 const SET_ID_JSON = { type: 'string', description: 'A set id from list_sets or search_sets.' };
 const FOLDER_ID_JSON = { type: 'string', description: 'A folder id from list_library. Leave out for no folder.' };
@@ -302,7 +306,7 @@ const getDashboard: RegisteredTool<Record<string, never>> = {
 const createSet: RegisteredTool<{ title: string; cards: CardPair[]; folderId?: string }> = {
   name: 'create_set',
   description:
-    'Save flashcards as a new study set, in a folder when you give one. To make a whole pack: create the folder first, then save the note, set and quiz into it with the folder id from the result.',
+    'Save flashcards as a new study set, in a folder when you give one. At most 200 cards per set: split a longer list into several sets. To make a whole pack: create the folder first, then save the note, set and quiz into it with the folder id from the result.',
   schema: {
     type: 'object',
     properties: {
@@ -319,7 +323,7 @@ const createSet: RegisteredTool<{ title: string; cards: CardPair[]; folderId?: s
   handler: async ({ title, cards, folderId }, context) => {
     const folder = requireFolder(context, folderId);
     const { setId } = await context.createSet(cards, title, folder);
-    return { setId, title, cards: cards.length, folderId: folder };
+    return { setId, title, cards: cards.length, folderId: folder, modesReady: gameModesReady(cards) };
   }
 };
 
@@ -362,7 +366,9 @@ const createNotesSet: RegisteredTool<{ markdown: string; folderId?: string }> = 
   handler: async ({ markdown, folderId }, context) => {
     const folder = requireFolder(context, folderId);
     const { setId } = await context.createNotesSet(markdown, folder);
-    return { setId, folderId: folder };
+    // The set's cards are the engine's reading of these notes; naming the
+    // ready game modes now lets the model open one without guessing.
+    return { setId, folderId: folder, modesReady: gameModesReady(extractCards(markdown)) };
   }
 };
 
@@ -469,6 +475,12 @@ const createFolderTool: RegisteredTool<{ name: string; parentId?: string }> = {
   }
 };
 
+/** A note body with a leading "# title" heading removed, as saving strips it (notes.ts makeNote). */
+const bareNoteBody = (markdown: string, title: string): string => {
+  const heading = /^\s*#\s+(.+?)\s*#*\s*(?:\n|$)/.exec(markdown);
+  return heading && heading[1] === title ? markdown.slice(heading[0].length).replace(/^\n+/, '') : markdown;
+};
+
 const markdownBounded = (maxChars: number) =>
   z
     .string()
@@ -499,6 +511,15 @@ const createNoteTool: RegisteredTool<{ title: string; markdown: string; folderId
   summary: ({ title, folderId }, context) => `Save note ${quote(title)}${folderId && context ? ` in ${folderName(context, folderId)}` : ''}`,
   handler: async ({ title, markdown, folderId }, context) => {
     const folder = requireFolder(context, folderId);
+    // The same note saved twice (a retried reply, a repeated ask) returns
+    // the first copy instead of littering the library with twins. Bodies
+    // compare with a leading "# title" heading removed, the way saving
+    // strips it, so heading and heading-less forms still match.
+    const bare = bareNoteBody(markdown, title);
+    const existing = context.notes().find(
+      (n) => noteTitle(n) === title && (n.body === markdown || bareNoteBody(n.body, title) === bare || noteMarkdown(n) === markdown)
+    );
+    if (existing) return { id: existing.id, title: noteTitle(existing), folderId: existing.folderId, existing: true };
     const note = context.createNote({ title, markdown, folderId: folder });
     return { id: note.id, title: noteTitle(note), folderId: note.folderId };
   }
@@ -549,7 +570,11 @@ const createQuizTool: RegisteredTool<{ title: string; questions: Array<Omit<Quiz
   handler: async ({ title, questions, folderId }, context) => {
     const folder = requireFolder(context, folderId);
     checkQuizQuestions(questions);
-    const quiz = context.createQuiz({ title, questions: questions.map((q) => ({ ...q, why: q.why ?? '' })), folderId: folder });
+    const wanted = questions.map((q) => ({ prompt: q.prompt, choices: q.choices, answer: q.answer, why: q.why ?? '' }));
+    // Same title and questions: hand back the quiz that is already saved.
+    const existing = context.quizzes().find((q) => q.title === title && sameQuestions(q.questions, wanted));
+    if (existing) return { id: existing.id, title: existing.title, questions: existing.questions.length, folderId: existing.folderId, existing: true };
+    const quiz = context.createQuiz({ title, questions: wanted, folderId: folder });
     if (!quiz) throw new Error('None of those questions could be saved. Check each has a prompt, 2 to 6 different choices and a valid answer.');
     return { id: quiz.id, title: quiz.title, questions: quiz.questions.length, folderId: quiz.folderId };
   }
@@ -635,6 +660,14 @@ const QUESTIONS_JSON = {
     required: ['prompt', 'choices', 'answer']
   }
 };
+
+/** Whether two question lists are the same quiz, choice by choice. */
+const sameQuestions = (a: readonly QuizQuestion[], b: readonly QuizQuestion[]): boolean =>
+  a.length === b.length &&
+  a.every((q, i) => {
+    const other = b[i]!;
+    return q.prompt === other.prompt && q.answer === other.answer && q.why === other.why && q.choices.length === other.choices.length && q.choices.every((c, j) => c === other.choices[j]);
+  });
 
 const checkQuizQuestions = (questions: readonly PackQuizQuestion[]) => {
   for (const q of questions) {

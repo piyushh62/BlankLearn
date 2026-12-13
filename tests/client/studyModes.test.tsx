@@ -5,6 +5,7 @@ import { useState } from 'react';
 import App from '../../src/client/App';
 import ProgressPanel from '../../src/client/components/ProgressPanel';
 import Flashcards from '../../src/client/components/Flashcards';
+import { ModeGrid, StudyMode, type StudySetState } from '../../src/client/components/StudySet';
 import Recall from '../../src/client/components/Recall';
 import Match from '../../src/client/components/Match';
 import { loadProgress, updateStoredProgress } from '../../src/client/studyStore';
@@ -117,7 +118,10 @@ const modeHeading = (name: string) => screen.getByRole('heading', { level: 2, na
 function goToMode(name: string) {
   const back = screen.queryByRole('button', { name: /^Back to / });
   if (back) fireEvent.click(back);
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Study modes' })).getByRole('button', { name: new RegExp(`^${name}`) }));
+  const navs = [screen.getByRole('navigation', { name: 'Study modes' }), screen.getByRole('navigation', { name: 'Games' })];
+  const button = navs.flatMap((nav) => within(nav).queryAllByRole('button', { name: new RegExp(`^${name}`) }))[0];
+  if (!button) throw new Error(`No mode named ${name}`);
+  fireEvent.click(button);
 }
 
 /** A new set opens on its home; go on to its blanks. */
@@ -135,7 +139,7 @@ beforeEach(() => {
 });
 
 describe('study set page', () => {
-  it("opens new notes in blanks, with the set's home one step back listing all nine modes", async () => {
+  it("opens new notes in blanks, with the set's home one step back listing study modes and games", async () => {
     installStudyFetch();
     await openSet();
     expect(modeHeading('Fill in blanks')).toBeTruthy();
@@ -144,8 +148,10 @@ describe('study set page', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Cellular respiration feedback' })).toBeTruthy();
     expect(await screen.findByText(new RegExp(`${CARDS.length} cards`))).toBeTruthy();
     const modes = within(screen.getByRole('navigation', { name: 'Study modes' })).getAllByRole('button');
-    expect(modes.map((m) => m.querySelector('.mode-card-title')?.textContent)).toEqual(['Fill in blanks', 'Flashcards', 'Learn', 'Test', 'Match', 'Memory', 'Arcade', 'Blocks', 'Recall']);
-    expect(modes.map((m) => m.querySelector('.mode-card-method')?.textContent)).toEqual(['Cloze deletion', 'Active recall', 'Mastery learning', 'Retrieval practice', 'Speed drill', 'Concentration', 'Timed drill', 'Block puzzle', 'Free recall']);
+    expect(modes.map((m) => m.querySelector('.mode-card-title')?.textContent)).toEqual(['Fill in blanks', 'Flashcards', 'Learn', 'Test', 'Recall']);
+    expect(modes.map((m) => m.querySelector('.mode-card-method')?.textContent)).toEqual(['Cloze deletion', 'Active recall', 'Mastery learning', 'Retrieval practice', 'Free recall']);
+    const games = within(screen.getByRole('navigation', { name: 'Games' })).getAllByRole('button');
+    expect(games.map((m) => m.querySelector('.mode-card-title')?.textContent)).toEqual(['Match', 'Memory', 'Arcade', 'Blocks', 'Bond Lab', 'Crossword', 'Helix', 'True or false', 'Assemble']);
     // The cards and progress sit on the home, under the modes.
     expect(screen.getByRole('heading', { name: /^Cards/ })).toBeTruthy();
   });
@@ -848,6 +854,44 @@ describe('saved card edits that no longer apply', () => {
     }));
     await openSet();
     expect(await screen.findByText(/saved card edits couldn't be applied/)).toBeTruthy();
+  });
+});
+
+describe('a set past the 200-card cap', () => {
+  const bigCards = Array.from({ length: 200 }, (_v, i) => ({
+    id: `card_big${i}`,
+    kind: 'definition' as const,
+    term: `Topic ${i}`,
+    definition: `Explanation ${i}`,
+    context: '',
+    line: i + 1
+  }));
+  const bigStudy = (totalCards?: number): StudySetState => ({
+    setId: 'big-set',
+    source: { sourceMarkdown: '# Big' },
+    cards: bigCards,
+    cardsError: null,
+    progress: loadProgress('big-set'),
+    updateProgress: () => {},
+    waitForCards: async () => bigCards,
+    reload: () => {},
+    ...(totalCards === undefined ? {} : { totalCards })
+  });
+  const NOTICE = 'Showing the first 200 of 500 cards. Split the notes into smaller sets to study the rest.';
+
+  it('says so on the set home instead of quietly stopping at 200', () => {
+    render(<ModeGrid study={bigStudy(500)} blanks={{ answered: 0, total: 0, score: null }} onOpen={() => {}} />);
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it('says so in Flashcards', () => {
+    render(<StudyMode mode="flashcards" title="Big" difficulty={45} study={bigStudy(500)} />);
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it('shows no notice when the notes fit the cap', () => {
+    render(<ModeGrid study={bigStudy()} blanks={{ answered: 0, total: 0, score: null }} onOpen={() => {}} />);
+    expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
 

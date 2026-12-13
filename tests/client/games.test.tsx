@@ -16,9 +16,14 @@ import {
   emptyBoard,
   filledCells,
   gameEligible,
-  landingRow
+  gameModesReady,
+  landingRow,
+  modeShortfall
 } from '../../src/client/games';
 import { mergeProgress, progressFrom, type SetProgress } from '../../src/client/studyStore';
+import { helixEligible } from '../../src/client/helix';
+import { assembleEligible } from '../../src/client/assemble';
+import { crosswordEligible } from '../../src/client/crossword';
 import { useState } from 'react';
 
 /** Deterministic random for seeded deals. */
@@ -259,6 +264,36 @@ describe('arcade game', () => {
     expect(onAnswered).not.toHaveBeenCalled();
     clickOption(askedCard());
     expect(await screen.findByText(/Right\./)).toBeTruthy();
+  });
+
+  it('a hidden-tab gap does not time the question out; showing the tab resumes it', async () => {
+    const frames = fakeFrames();
+    const onAnswered = vi.fn();
+    const setVisibility = (state: string) =>
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    const originalVisibility = document.visibilityState;
+    render(<Arcade cards={CARDS} best={null} random={mulberry32(5)} now={frames.now} timeMs={1000} feedbackMs={20} onAnswered={onAnswered} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start round' }));
+    frames.set(400);
+    frames.pump();
+    // Tab hidden for far longer than the limit: no frames run while away.
+    setVisibility('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    frames.set(99_999);
+    frames.pump();
+    expect(onAnswered).not.toHaveBeenCalled();
+    // Back on the tab: the clock resumes from the gap, and the question is live.
+    setVisibility('visible');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    frames.pump();
+    expect(onAnswered).not.toHaveBeenCalled();
+    clickOption(askedCard());
+    expect(await screen.findByText(/Right\./)).toBeTruthy();
+    setVisibility(originalVisibility);
   });
 
   it('keys 1-4 answer and P pauses', async () => {
@@ -502,5 +537,98 @@ describe('study mode wiring', () => {
     const asked = askedCard(cards);
     clickOption(cards.find((c) => c.id !== asked.id)!);
     expect(store.current.review[asked.id]).toMatchObject({ box: 1, misses: 1, seen: 1 });
+  });
+});
+
+describe('per-mode minimums (modeShortfall)', () => {
+  const pair = (term: string, definition: string) => ({ term, definition });
+  const two = [pair('Cat', 'a pet'), pair('Dog', 'loyal animal')];
+  const three = [...two, pair('Fish', 'swims')];
+  const four = [...three, pair('Bird', 'flies')];
+
+  it('agrees with the screens on case twins and on terms that cannot cross', () => {
+    // True or false also needs four cards once case twins fold together.
+    const twins = [pair('Atom', 'unit one'), pair('atom', 'unit two'), pair('Cell', 'unit three'), pair('cell', 'unit four')];
+    expect(modeShortfall('truefalse', twins)).toBe('True or false needs 4 cards with different terms and definitions; this set has 2');
+    // Match deals raw-distinct pairs, so case twins still make a board.
+    expect(modeShortfall('match', [pair('Atom', 'unit one'), pair('atom', 'unit two')])).toBeNull();
+    // Crossword: three usable terms that share no letters never form a grid.
+    expect(modeShortfall('crossword', [pair('abc', 'first'), pair('def', 'second'), pair('ghi', 'third')])).toMatch(/share letters/);
+    expect(modeShortfall('crossword', [pair('stone', 'rock'), pair('notes', 'jottings'), pair('tones', 'sounds')])).toBeNull();
+  });
+
+  it('match needs 2 distinct pairs and memory and bonds need 3', () => {
+    expect(modeShortfall('match', [pair('Cat', 'a pet')])).toBe('Match needs 2 pairs with different terms and definitions; this set has 1');
+    expect(modeShortfall('match', two)).toBeNull();
+    expect(modeShortfall('memory', two)).toBe('Memory needs 3 pairs with different terms and definitions; this set has 2');
+    expect(modeShortfall('memory', three)).toBeNull();
+    expect(modeShortfall('bonds', two)).toBe('Bonds needs 3 pairs with different terms and definitions; this set has 2');
+    expect(modeShortfall('bonds', three)).toBeNull();
+    // Duplicate-heavy sets count less: cards sharing a term or a definition
+    // collapse to the usable pairs the Memory deal would keep.
+    const shared = [pair('A', 'x'), pair('B', 'x'), pair('C', 'y')];
+    expect(modeShortfall('memory', shared)).toBe('Memory needs 3 pairs with different terms and definitions; this set has 2');
+  });
+
+  it('arcade, blocks and truefalse need a full gameEligible round of 4', () => {
+    expect(modeShortfall('arcade', three)).toBe('Arcade needs 4 cards with different terms and definitions; this set has 3');
+    expect(modeShortfall('arcade', four)).toBeNull();
+    expect(modeShortfall('blocks', four)).toBeNull();
+    expect(modeShortfall('truefalse', three)).toBe('True or false needs 4 cards with different terms and definitions; this set has 3');
+    const sharedDefs = [pair('A', 'x'), pair('B', 'x'), pair('C', 'x'), pair('D', 'x')];
+    expect(modeShortfall('arcade', sharedDefs)).toBe('Arcade needs 4 cards with different terms and definitions; this set has 1');
+  });
+
+  it('helix and assemble need 3 different cards', () => {
+    expect(modeShortfall('helix', two)).toBe('Helix needs 3 different cards; this set has 2');
+    expect(modeShortfall('helix', three)).toBeNull();
+    expect(modeShortfall('assemble', two)).toBe('Assemble needs 3 different cards; this set has 2');
+    expect(modeShortfall('assemble', [...two, pair('Cat', 'a pet')])).toBe('Assemble needs 3 different cards; this set has 2');
+    expect(modeShortfall('assemble', three)).toBeNull();
+  });
+
+  it('crossword needs 3 terms of 2-15 letters after removing spaces, hyphens and apostrophes', () => {
+    const ok = [pair('ice cap', 'frozen'), pair('well-known', 'famous'), pair("o'clock", 'time')];
+    expect(modeShortfall('crossword', ok)).toBeNull();
+    expect(modeShortfall('crossword', two)).toBe(
+      'Crossword needs 3 terms of 2-15 letters (letters only; spaces, hyphens and apostrophes are removed); this set has 2'
+    );
+    // Too long, too short and non-letter terms do not count.
+    const bad = [pair('a', 'one'), pair('abcdefghijklmnop', 'long'), pair('H2O', 'water'), pair('Cat', 'pet')];
+    expect(modeShortfall('crossword', bad)).toContain('this set has 1');
+    // The same word twice is one crossword term.
+    expect(modeShortfall('crossword', [pair('Cat', 'pet'), pair('cat', 'animal'), pair('Dog', 'loyal')])).toContain('this set has 2');
+  });
+
+  it('helix shortfall agrees with helixEligible when a term or definition repeats (F8 regression)', () => {
+    const pairs = [pair('A', 'x'), pair('A', 'y'), pair('B', 'x')];
+    const study: StudyCard[] = pairs.map((p, i) => ({ id: `s${i}`, kind: 'definition', term: p.term, definition: p.definition, context: '', line: i + 1 }));
+    expect(helixEligible(study)).toBe(false);
+    expect(modeShortfall('helix', pairs)).not.toBeNull();
+    expect(modeShortfall('helix', pairs)).toContain('Helix');
+  });
+
+  it('assemble shortfall agrees with assembleEligible for blank definitions (F8 regression)', () => {
+    const pairs = [pair('Alpha', ''), pair('Beta', ''), pair('Gamma', '')];
+    const study: StudyCard[] = pairs.map((p, i) => ({ id: `s${i}`, kind: 'definition', term: p.term, definition: p.definition, context: '', line: i + 1 }));
+    expect(assembleEligible(study)).toBe(false);
+    expect(modeShortfall('assemble', pairs)).not.toBeNull();
+    expect(modeShortfall('assemble', pairs)).toContain('Assemble');
+  });
+
+  it('crossword shortfall agrees with crosswordEligible for accent-only duplicates (F8 regression)', () => {
+    const pairs = [pair('caf\u00e9', 'One'), pair('cafe', 'Two'), pair('dog', 'Three')];
+    const study: StudyCard[] = pairs.map((p, i) => ({ id: `s${i}`, kind: 'definition', term: p.term, definition: p.definition, context: '', line: i + 1 }));
+    expect(crosswordEligible(study)).toBe(false);
+    expect(modeShortfall('crossword', pairs)).not.toBeNull();
+    expect(modeShortfall('crossword', pairs)).toContain('Crossword');
+  });
+
+  it('ungated modes always open, and gameModesReady lists only ready games', () => {
+    for (const mode of ['blanks', 'flashcards', 'learn', 'test', 'recall'] as const) expect(modeShortfall(mode, [])).toBeNull();
+    expect(gameModesReady(two)).toEqual(['match']);
+    expect(gameModesReady(four)).toEqual(expect.arrayContaining(['match', 'memory', 'arcade', 'blocks', 'bonds', 'helix', 'truefalse', 'assemble']));
+    expect(gameModesReady(four)).toContain('crossword');
+    expect(gameModesReady([])).toEqual([]);
   });
 });

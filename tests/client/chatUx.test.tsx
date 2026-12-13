@@ -83,7 +83,7 @@ describe('WorkLog', () => {
           action({}),
           action({ id: 'a2', tool: 'create_quiz', summary: 'Create quiz “Cells”', state: 'failed', detail: 'No saved set has that id.', ms: 900 })
         ]}
-        undos={new Map([['a1', { until: Date.now() + 60_000 }]])}
+        undos={new Map([['a1', { run: () => true }]])}
         onUndo={onUndo}
       />
     );
@@ -140,6 +140,21 @@ describe('InlineQuiz', () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Saved ✓')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save quiz' })).toBeNull();
+  });
+
+  it('accepts a typed answer with its accent omitted', () => {
+    const cafeQuiz = { title: 'T', questions: [{ prompt: 'Coffee?', choices: ['café', 'tea'], answer: 0, why: '' }] };
+    render(<InlineQuiz quiz={cafeQuiz} />);
+    fireEvent.change(screen.getByLabelText('or type your answer'), { target: { value: 'cafe' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+    expect(screen.getByText(/^Right\./)).toBeTruthy();
+  });
+
+  it('accepts a typed answer with a leading article', () => {
+    render(<InlineQuiz quiz={quiz} />);
+    fireEvent.change(screen.getByLabelText('or type your answer'), { target: { value: 'The mitochondria' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+    expect(screen.getByText(/^Right\./)).toBeTruthy();
   });
 
   it('resumes where the learner left off and reports each step', () => {

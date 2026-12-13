@@ -4,6 +4,7 @@ import { backupContents, buildFullBackup, deleteAllData, droppedEntryLabels, for
 import { currentSaveProblem, resetSaveHealth, retryUnsaved, unsavedEntries } from '../../src/client/saveHealth';
 import { DEFAULT_GOAL, parseSettings, saveSettings, SETTINGS_KEY } from '../../src/client/settings';
 import { createQuiz, quizStore, recordQuizOutcomes } from '../../src/client/quizzes';
+import { readLibraryFilter } from '../../src/client/libraryFilter';
 
 beforeEach(() => localStorage.clear());
 
@@ -59,23 +60,38 @@ describe('full backup', () => {
     expect(droppedEntryLabels(['blanklearn:chat-model:v1'])).toEqual(['the Ask AI model choice']);
   });
 
+  it('round-trips the library type filter instead of dropping it as unrecognised (#7)', () => {
+    localStorage.setItem('blanklearn:library-filter', 'deck');
+    const backup = parseFullBackup(buildFullBackup(new Date('2026-12-07T00:00:00Z')));
+    expect(backup?.entries['blanklearn:library-filter']).toBe('deck');
+    expect(backup?.dropped).toEqual([]);
+    expect(droppedEntryLabels(['blanklearn:library-filter'])).toEqual(['the library type filter']);
+    localStorage.removeItem('blanklearn:library-filter');
+  });
+
   it('reports oversize entries as dropped, with plain-language labels (#207)', () => {
     const big = 'x'.repeat(3_000_000);
+    // Chat and progress ride the library cap, but are still validated as JSON
+    // (W3-01): the kept fixtures are readable payloads over the generic cap.
+    const bigChat = JSON.stringify([{ id: 'c1', title: big, createdAt: 1, updatedAt: 1, messages: [] }]);
+    const bigProgress = JSON.stringify({ starred: [], pad: big });
     const backup = parseFullBackup(
       JSON.stringify({
         format: 'blanklearn-backup-v1',
         entries: {
-          'blanklearn:chat:v2': big,
-          'blanklearn:set:v1:abcd1234': big,
-          'blanklearn:set:v1:ffffffff': big,
+          'blanklearn:chat:v2': bigChat,
+          'blanklearn:speech:v1': big,
+          'blanklearn:set:v1:abcd1234': bigProgress,
+          'blanklearn:set:v1:ffffffff': bigProgress,
           'blanklearn:future-thing': 'x'
         }
       })
     );
-    // Set progress entries ride the library cap (a test draft carries the full
-    // notes); the chat entry past its cap and the unrecognised key are dropped.
-    expect(Object.keys(backup?.entries ?? {})).toEqual(['blanklearn:set:v1:abcd1234', 'blanklearn:set:v1:ffffffff']);
-    expect(droppedEntryLabels(backup?.dropped ?? [])).toEqual(['chat history', '1 unrecognised entry']);
+    // Set progress and chat histories ride the library cap (a test draft
+    // carries the full notes; chat has no app-side cap either); the speech
+    // entry past the generic cap and the unrecognised key are dropped.
+    expect(Object.keys(backup?.entries ?? {})).toEqual(['blanklearn:chat:v2', 'blanklearn:set:v1:abcd1234', 'blanklearn:set:v1:ffffffff']);
+    expect(droppedEntryLabels(backup?.dropped ?? [])).toEqual(['speech preferences', '1 unrecognised entry']);
     expect(droppedEntryLabels(['blanklearn:set:v1:abcd1234', 'blanklearn:set:v1:ffffffff'])).toEqual(['progress for 2 sets']);
     // Card images are recognised too, not reported as unrecognised entries.
     expect(droppedEntryLabels(['blanklearn:media:v1:abc12345'])).toEqual(['1 card image']);
@@ -86,10 +102,13 @@ describe('full backup', () => {
 
   it('restores a Library index over 2M characters, since the Library has no set cap (#191)', () => {
     const big = 'x'.repeat(3_000_000);
+    const bigRecent = JSON.stringify([{ id: 'setaa1234', title: 'Big', sourceMarkdown: big, difficulty: 45, blankCount: 3, updatedAt: 1700000000000, score: null }]);
+    const bigChatV1 = JSON.stringify([{ role: 'user', content: big, at: 1 }]);
     const backup = parseFullBackup(
-      JSON.stringify({ format: 'blanklearn-backup-v1', entries: { 'blanklearn:recent:v1': big, 'blanklearn:chat:v1': big } })
+      JSON.stringify({ format: 'blanklearn-backup-v1', entries: { 'blanklearn:recent:v1': bigRecent, 'blanklearn:chat:v1': bigChatV1 } })
     );
-    expect(Object.keys(backup?.entries ?? {})).toEqual(['blanklearn:recent:v1']);
+    // Chat rides the library cap too (#6): its history has no app-side cap.
+    expect(Object.keys(backup?.entries ?? {})).toEqual(['blanklearn:recent:v1', 'blanklearn:chat:v1']);
   });
 
   it('restores a set progress entry over 2M characters, since a saved test draft carries the full notes (#275)', async () => {
@@ -160,14 +179,87 @@ describe('full backup', () => {
 
 describe('backup contents', () => {
   it('counts sets, notes, quizzes and folders, and is empty for an empty backup', () => {
+    const set = (id: string) => ({ id, title: 'Bio', sourceMarkdown: '# Bio\n\ntext', difficulty: 45, blankCount: 3, updatedAt: 1700000000000, score: null });
     const entries = {
-      'blanklearn:recent:v1': JSON.stringify([{ id: 'a' }, { id: 'b' }, { id: 'c' }]),
+      'blanklearn:recent:v1': JSON.stringify([set('setaa1234'), set('setbb1234'), set('setcc1234')]),
       'blanklearn:set:v1:abc123': '{}',
-      'blanklearn:notes:v1': JSON.stringify([{ id: 'n' }]),
+      'blanklearn:notes:v1': JSON.stringify([{ id: 'noteaa1234', title: 'N', body: 'hello', folderId: null, createdAt: 1, updatedAt: 2, setId: null }]),
       'blanklearn:folders:v1': 'not json'
     };
     expect(backupContents({ entries })).toBe('3 sets, 1 note');
     expect(backupContents({ entries: {} })).toBe('');
+  });
+
+  it('counts only the rows a collection parser would keep', () => {
+    const entries = {
+      'blanklearn:notes:v1': JSON.stringify([
+        { id: 'noteaa1234', title: 'N', body: 'hello', folderId: null, createdAt: 1, updatedAt: 2, setId: null },
+        { nope: true },
+        { id: 42, body: 7 }
+      ])
+    };
+    expect(backupContents({ entries })).toBe('1 note');
+  });
+});
+
+describe('backup inner-payload validation', () => {
+  const goodNote = { id: 'noteaa1234', title: 'Keep me', body: 'precious', folderId: null, createdAt: 1, updatedAt: 2, setId: null };
+  const goodSet = { id: 'setaa1234', title: 'Bio', sourceMarkdown: '# Bio\n\ntext', difficulty: 45, blankCount: 3, updatedAt: 1700000000000, score: null };
+
+  it('reports a truncated collection entry as dropped instead of restoring it silently', async () => {
+    const file = JSON.stringify({
+      format: 'blanklearn-backup-v1',
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      entries: {
+        'blanklearn:recent:v1': JSON.stringify([goodSet]),
+        'blanklearn:notes:v1': '[{"id":"noteaa1234","title":"Keep me","body":"precious"'
+      }
+    });
+    const parsed = parseFullBackup(file)!;
+    expect(parsed.dropped).toContain('blanklearn:notes:v1');
+    expect(parsed.entries['blanklearn:notes:v1']).toBeUndefined();
+    expect(backupContents(parsed)).toBe('1 set');
+    expect(droppedEntryLabels(parsed.dropped)).toContain('notes');
+  });
+
+  it('keeps the readable rows of a partly malformed entry and reports the rest as partial', async () => {
+    const file = JSON.stringify({
+      format: 'blanklearn-backup-v1',
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      entries: {
+        'blanklearn:notes:v1': JSON.stringify([goodNote, { nope: true }, { id: 42, body: 7 }])
+      }
+    });
+    const parsed = parseFullBackup(file)!;
+    expect(parsed.partial).toEqual(['blanklearn:notes:v1']);
+    expect(parsed.dropped).toEqual([]);
+    expect(JSON.parse(parsed.entries['blanklearn:notes:v1']!)).toEqual([goodNote]);
+    expect(backupContents(parsed)).toBe('1 note');
+    localStorage.clear();
+    expect(await restoreFullBackup(parsed)).toBe(true);
+    expect(JSON.parse(localStorage.getItem('blanklearn:notes:v1')!)).toEqual([goodNote]);
+  });
+
+  it('refuses a hand-built backup with a malformed collection entry without touching storage', async () => {
+    localStorage.setItem('blanklearn:notes:v1', JSON.stringify([goodNote]));
+    const existing = localStorage.getItem('blanklearn:notes:v1');
+    const handBuilt = {
+      format: 'blanklearn-backup-v1' as const,
+      exportedAt: '',
+      entries: { 'blanklearn:notes:v1': '[{"id":"noteaa1234","title":"x"' },
+      dropped: []
+    };
+    expect(await restoreFullBackup(handBuilt)).toBe(false);
+    expect(localStorage.getItem('blanklearn:notes:v1')).toBe(existing);
+    // Partly malformed rows are refused too: a restore is all-or-nothing.
+    const partial = {
+      format: 'blanklearn-backup-v1' as const,
+      exportedAt: '',
+      entries: { 'blanklearn:notes:v1': JSON.stringify([goodNote, { nope: true }]) },
+      dropped: []
+    };
+    expect(await restoreFullBackup(partial)).toBe(false);
+    expect(localStorage.getItem('blanklearn:notes:v1')).toBe(existing);
   });
 });
 
@@ -193,5 +285,181 @@ describe('settings', () => {
     expect(s.ai).toEqual({ connections: [], active: null, explainerEnabled: true, memoryEnabled: true, memoryWriteEnabled: true, memorySearchEnabled: true }); // an unknown provider sets nothing up
     const old = parseSettings(JSON.stringify({ ai: { provider: 'openai', models: { openai: 'gpt-x', evil: 1 } } }));
     expect(old.ai.connections.map((c) => [c.id, c.defaultModel])).toEqual([['openai', 'gpt-x']]);
+  });
+});
+
+describe('non-collection restore validation (W3-01, W3-13)', () => {
+  const goodNote = { id: 'noteaa1234', title: 'Keep me', body: 'precious', folderId: null, createdAt: 1, updatedAt: 2, setId: null };
+  const parse = (entries: Record<string, string>) => parseFullBackup(JSON.stringify({ format: 'blanklearn-backup-v1', entries }))!;
+
+  it('drops and names truncated session, chat, Create, progress and media entries instead of restoring them verbatim', () => {
+    const parsed = parse({
+      'blanklearn:v1': '{"version":1,"sourceMarkdown":"truncated',
+      'blanklearn:chat:v1': '[{"role":"user","content":"hi"',
+      'blanklearn:chat:v2': '[{"id":"c1","title":"x"',
+      'blanklearn:create:v1': '{"topic":"half written',
+      'blanklearn:create:v2': '[{"id":"creation1","title":"x"',
+      'blanklearn:set:v1:abc12345': '{"review":',
+      'blanklearn:media:v1:abc12345': '{"v":1,"mime":"image/png","data":"AA',
+      'blanklearn:notes:v1': JSON.stringify([goodNote])
+    });
+    expect(parsed.dropped).toEqual([
+      'blanklearn:chat:v1',
+      'blanklearn:chat:v2',
+      'blanklearn:create:v1',
+      'blanklearn:create:v2',
+      'blanklearn:media:v1:abc12345',
+      'blanklearn:set:v1:abc12345',
+      'blanklearn:v1'
+    ]);
+    expect(Object.keys(parsed.entries)).toEqual(['blanklearn:notes:v1']);
+    expect(parsed.partial).toEqual([]);
+    expect(droppedEntryLabels(parsed.dropped)).toEqual(
+      expect.arrayContaining(['the open set and unsent draft', 'chat history', 'saved Create work', 'progress for 1 set', '1 card image'])
+    );
+    expect(backupContents(parsed)).toBe('1 note');
+  });
+
+  it('drops JSON that parses but its own parser rejects entirely, for session, chat, Create and media', () => {
+    const parsed = parse({
+      'blanklearn:v1': JSON.stringify({ version: 99, sourceMarkdown: 'x', draftMarkdown: 'y' }),
+      'blanklearn:chat:v2': '{"conversations":[]}',
+      'blanklearn:create:v2': '{"creations":[]}',
+      'blanklearn:media:v1:abc12345': '{"v":2,"mime":"image/png","data":"AAAA"}',
+      'blanklearn:notes:v1': JSON.stringify([goodNote])
+    });
+    expect(parsed.dropped).toEqual(['blanklearn:chat:v2', 'blanklearn:create:v2', 'blanklearn:media:v1:abc12345', 'blanklearn:v1']);
+    expect(Object.keys(parsed.entries)).toEqual(['blanklearn:notes:v1']);
+  });
+
+  it('keeps valid session, chat, Create, progress and media entries byte for byte, valid empties included', () => {
+    const session = JSON.stringify({
+      version: 1, sourceMarkdown: 'notes', difficulty: 45, generationInput: null, exercise: null,
+      answers: {}, answersBySet: {}, draftMarkdown: 'unsent draft', grade: null, retryBlankIds: []
+    });
+    const media = JSON.stringify({ v: 1, mime: 'image/png', data: 'AAAA', at: 1 });
+    const entries = {
+      'blanklearn:v1': session,
+      'blanklearn:chat:v1': '[]',
+      'blanklearn:chat:v2': '[]',
+      'blanklearn:create:v1': '{}',
+      'blanklearn:create:v2': '[]',
+      'blanklearn:set:v1:abc12345': '{}',
+      'blanklearn:media:v1:abc12345': media,
+      'blanklearn:notes:v1': JSON.stringify([goodNote])
+    };
+    const parsed = parse(entries);
+    expect(parsed.dropped).toEqual([]);
+    expect(parsed.partial).toEqual([]);
+    expect(parsed.entries).toEqual(entries);
+  });
+
+  it('refuses a hand-built backup carrying a malformed session or media entry, without touching storage', async () => {
+    const goodSession = JSON.stringify({
+      version: 1, sourceMarkdown: 'keep', difficulty: 45, generationInput: null, exercise: null,
+      answers: {}, answersBySet: {}, draftMarkdown: 'keep draft', grade: null, retryBlankIds: []
+    });
+    localStorage.setItem('blanklearn:v1', goodSession);
+    localStorage.setItem('blanklearn:notes:v1', JSON.stringify([goodNote]));
+    const handBuilt = (entries: Record<string, string>) => ({ format: 'blanklearn-backup-v1' as const, exportedAt: '', entries, dropped: [] });
+    expect(await restoreFullBackup(handBuilt({ 'blanklearn:v1': '{"version":1,"sourceMarkdown":"truncated', 'blanklearn:notes:v1': JSON.stringify([goodNote]) }))).toBe(false);
+    expect(localStorage.getItem('blanklearn:v1')).toBe(goodSession);
+    expect(await restoreFullBackup(handBuilt({ 'blanklearn:media:v1:abc12345': 'not a media payload', 'blanklearn:notes:v1': JSON.stringify([goodNote]) }))).toBe(false);
+    expect(localStorage.getItem('blanklearn:notes:v1')).toBe(JSON.stringify([goodNote]));
+    expect(localStorage.getItem('blanklearn:media:v1:abc12345')).toBeNull();
+  });
+
+  it('drops malformed decks, folders and recent entries like the other collections', () => {
+    const parsed = parse({
+      'blanklearn:decks:v1': '[{"id":"deckaa1234","title":"cut off"',
+      'blanklearn:folders:v1': '{"not":"a list"}',
+      'blanklearn:recent:v1': '[{"id":"setaa1234","title":"cut"',
+      'blanklearn:notes:v1': JSON.stringify([goodNote])
+    });
+    expect(parsed.dropped).toEqual(['blanklearn:decks:v1', 'blanklearn:folders:v1', 'blanklearn:recent:v1']);
+    expect(Object.keys(parsed.entries)).toEqual(['blanklearn:notes:v1']);
+  });
+
+  it('keeps Create v1 and v2 histories over 2M characters on the library cap (W3-13)', () => {
+    const bigTitle = 'x'.repeat(2_100_000);
+    const createV2 = JSON.stringify([{ id: 'creation1', title: bigTitle, createdAt: 1, updatedAt: 1, state: {} }]);
+    const createV1 = JSON.stringify({ topic: bigTitle, turns: [] });
+    expect(createV2.length).toBeGreaterThan(2_000_000);
+    expect(createV1.length).toBeGreaterThan(2_000_000);
+    const parsed = parse({ 'blanklearn:create:v2': createV2, 'blanklearn:create:v1': createV1 });
+    expect(parsed.entries['blanklearn:create:v2']).toBe(createV2);
+    expect(parsed.entries['blanklearn:create:v1']).toBe(createV1);
+    expect(parsed.dropped).toEqual([]);
+  });
+
+  it('still drops a chat entry past the 60M library cap', () => {
+    const parsed = parse({ 'blanklearn:chat:v2': 'x'.repeat(60_000_001) });
+    expect(parsed.dropped).toEqual(['blanklearn:chat:v2']);
+    expect(parsed.entries).toEqual({});
+  }, 30_000);
+});
+
+describe('sub-row drops and raw-row preservation (W3-02)', () => {
+  const parse = (entries: Record<string, string>) => parseFullBackup(JSON.stringify({ format: 'blanklearn-backup-v1', entries }))!;
+  const goodQ = { prompt: 'Q?', choices: ['a', 'b'], answer: 0, why: '' };
+  const badQ = { prompt: 'Dup?', choices: ['same', 'same'], answer: 0, why: '' };
+
+  it('reports a quiz that loses a question inside a surviving row as partial, keeping the raw row', async () => {
+    const quizRow = { id: 'quizaa1234', title: 'T', folderId: null, questions: [goodQ, badQ], createdAt: 1, updatedAt: 2, best: null, last: null, review: {}, futureField: 'from a newer version' };
+    const parsed = parse({ 'blanklearn:quizzes:v1': JSON.stringify([quizRow]) });
+    expect(parsed.partial).toEqual(['blanklearn:quizzes:v1']);
+    expect(parsed.dropped).toEqual([]);
+    // The surviving row is the original raw object, newer fields and all.
+    expect(JSON.parse(parsed.entries['blanklearn:quizzes:v1']!)).toEqual([quizRow]);
+    localStorage.clear();
+    expect(await restoreFullBackup(parsed)).toBe(true);
+    expect(JSON.parse(localStorage.getItem('blanklearn:quizzes:v1')!)).toEqual([quizRow]);
+  });
+
+  it('reports a deck that loses an empty slide inside a surviving row as partial, keeping the raw row', () => {
+    const slide = (title: string) => ({ layout: 'title', title, subtitle: '', points: [], body: '', quote: '', by: '', big: '', visual: '', notes: '' });
+    const deckRow = { id: 'deckaa1234', title: 'D', folderId: null, theme: 'auto', slides: [slide('Shown'), slide('')], createdAt: 1, updatedAt: 1, futureField: 'keep me' };
+    const parsed = parse({ 'blanklearn:decks:v1': JSON.stringify([deckRow]) });
+    expect(parsed.partial).toEqual(['blanklearn:decks:v1']);
+    expect(parsed.dropped).toEqual([]);
+    expect(JSON.parse(parsed.entries['blanklearn:decks:v1']!)).toEqual([deckRow]);
+  });
+
+  it('writes surviving rows back as their original raw JSON when another row is dropped', () => {
+    const good = { id: 'noteaa1234', title: 'Keep me', body: 'precious', folderId: null, createdAt: 1, updatedAt: 2, setId: null, futureField: { nested: [1, 2] } };
+    const parsed = parse({ 'blanklearn:notes:v1': JSON.stringify([good, { nope: true }]) });
+    expect(parsed.partial).toEqual(['blanklearn:notes:v1']);
+    expect(JSON.parse(parsed.entries['blanklearn:notes:v1']!)).toEqual([good]);
+  });
+
+});
+
+describe('folders library cap and library filter round-trip (W3-08, #7)', () => {
+  it('keeps a valid folders entry over 2M characters on the library cap', () => {
+    const rows = Array.from({ length: 30_000 }, (_, i) => ({
+      id: `f${String(i).padStart(7, '0')}`,
+      name: `Folder number ${i}`,
+      color: 'cobalt',
+      parentId: null,
+      createdAt: 1,
+      updatedAt: 1
+    }));
+    const text = JSON.stringify(rows);
+    expect(text.length).toBeGreaterThan(2_000_000);
+    const parsed = parseFullBackup(JSON.stringify({ format: 'blanklearn-backup-v1', entries: { 'blanklearn:folders:v1': text } }))!;
+    expect(parsed.dropped).toEqual([]);
+    expect(parsed.entries['blanklearn:folders:v1']).toBe(text);
+    expect(backupContents(parsed)).toBe('30000 folders');
+  });
+
+  it('reads the restored library filter back after a restore, and garbage as all', async () => {
+    const note = JSON.stringify([{ id: 'noteaa1234', title: 'N', body: 'hello', folderId: null, createdAt: 1, updatedAt: 2, setId: null }]);
+    const good = parseFullBackup(JSON.stringify({ format: 'blanklearn-backup-v1', entries: { 'blanklearn:library-filter': 'deck', 'blanklearn:notes:v1': note } }))!;
+    localStorage.clear();
+    expect(await restoreFullBackup(good)).toBe(true);
+    expect(readLibraryFilter()).toBe('deck');
+    const garbage = parseFullBackup(JSON.stringify({ format: 'blanklearn-backup-v1', entries: { 'blanklearn:library-filter': 'banana', 'blanklearn:notes:v1': note } }))!;
+    expect(await restoreFullBackup(garbage)).toBe(true);
+    expect(readLibraryFilter()).toBe('all');
   });
 });

@@ -130,6 +130,34 @@ describe('the Ask AI page', () => {
     expect(box().value).toBe('Make a full study pack about ');
   });
 
+  it('explains, once dismissibly, when the chosen model cannot save or open games', () => {
+    // A tools-capable model (the default harness) shows no hint.
+    const capable = render(<Assistant {...props({ layout: 'page', tools: fakeTools() })} />);
+    expect(screen.queryByText(/can't save to your library/)).toBeNull();
+    capable.unmount();
+    // Pollinations never takes tools: chat works, saving does not.
+    const conn = newConnection('pollinations', []);
+    render(<Assistant {...props({ layout: 'page', tools: fakeTools(), ai: { connections: [conn], active: { connectionId: conn.id, model: 'openai-fast' } } })} />);
+    expect(screen.getByText(/can't save to your library or open games/)).toBeTruthy();
+    expect(screen.getByText(/“tools” badge/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/can't save to your library/)).toBeNull();
+  });
+
+  it('saves a reply as a note once, then shows Saved disabled', async () => {
+    const onSaveNote = vi.fn();
+    render(<Assistant {...props({ layout: 'page', onSaveNote })} />);
+    installAi([say('Here is the summary you asked for.')]);
+    await ask('Write a summary');
+    await screen.findByText('Here is the summary you asked for.');
+    const button = screen.getByRole('button', { name: 'Save as note' });
+    fireEvent.click(button);
+    expect(onSaveNote).toHaveBeenCalledTimes(1);
+    expect(onSaveNote.mock.calls[0]![0]).toContain('Here is the summary');
+    const saved = screen.getByRole('button', { name: 'Saved' });
+    expect(saved).toHaveProperty('disabled', true);
+  });
+
   it('keeps the conversation list in a drawer behind a History button', () => {
     const { container } = render(<Assistant {...props({ layout: 'page', contextSetId: 'set1' })} />);
     const root = container.querySelector('aside')!;
@@ -208,6 +236,31 @@ describe('saving from the chat', () => {
     fireEvent.click(within(done).getByRole('button', { name: 'Undo' }));
     expect(tools.undoItem).toHaveBeenCalledWith('note', 'note00001', 7);
     expect(screen.getByRole('group', { name: /^Undone: Save note/ })).toBeTruthy();
+  });
+
+  it('Undo on a save still works long afterwards (no minute-long expiry)', async () => {
+    const tools = fakeTools();
+    installAi([call('c1', 'create_note', { title: 'Cells', markdown: '# Cells\n\nNotes body.' }), say('Saved.')]);
+    render(<Assistant {...props({ layout: 'page', tools })} />);
+    await ask('Save a note on cells');
+    await screen.findByText('Saved.');
+    const done = screen.getByRole('group', { name: /^Done: Save note “Cells”/ });
+    const realNow = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 3_600_000);
+    try {
+      fireEvent.click(within(done).getByRole('button', { name: 'Undo' }));
+      expect(tools.undoItem).toHaveBeenCalledWith('note', 'note00001', 7);
+      expect(screen.getByRole('group', { name: /^Undone: Save note/ })).toBeTruthy();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('a one-card cards reply still offers to save it as a set', async () => {
+    installAi([say('```cards\nATP | energy\n```')]);
+    render(<Assistant {...props()} />);
+    await ask('Make one flashcard');
+    await screen.findByRole('button', { name: 'Save to a set' });
   });
 
   it('makes a whole pack in one go: folder, then note, set and quiz into it', async () => {

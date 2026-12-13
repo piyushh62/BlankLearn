@@ -14,7 +14,7 @@ import {
   type OverrideRefusal
 } from '../core/override-validation.js';
 import type { GenerateResponse } from '../core/types.js';
-import { applyCardEdits, droppedEditCounts, extractCards, type CardEdits, type StudyCard } from '../core/facts.js';
+import { applyCardEdits, droppedEditCounts, extractCardFacts, MAX_CARDS, type CardEdits, type StudyCard } from '../core/facts.js';
 import { buildTest, checkLearnAnswer, gradeTest, learnRound } from '../core/study.js';
 import { ProblemError, type ProblemCode } from './errors.js';
 import {
@@ -119,8 +119,17 @@ function publicGenerateResponse(result: GenerateResponse): GenerateResponse {
   };
 }
 
-function cardsFrom(sourceMarkdown: string, edits: CardEdits | undefined, only?: string[]): StudyCard[] {
-  const all = applyCardEdits(extractCards(sourceMarkdown), edits);
+function cardsAndDroppedEdits(
+  sourceMarkdown: string,
+  edits: CardEdits | undefined,
+  only?: string[]
+): { cards: StudyCard[]; droppedEdits: { changed: number; added: number }; totalCards: number } {
+  // One extraction serves the card list, the dropped-edit counts and the
+  // total past the cap; extracting twice re-parses the whole note.
+  const facts = extractCardFacts(sourceMarkdown);
+  const extracted = facts.cards;
+  const droppedEdits = droppedEditCounts(extracted, edits);
+  const all = applyCardEdits(extracted, edits);
   const cards = only ? all.filter((card) => only.includes(card.id)) : all;
   if (cards.length === 0) {
     throw new ProblemError(
@@ -128,7 +137,11 @@ function cardsFrom(sourceMarkdown: string, edits: CardEdits | undefined, only?: 
       only ? 'None of the requested cards are in these notes.' : 'No cards could be made from these notes.'
     );
   }
-  return cards;
+  return { cards, droppedEdits, totalCards: facts.totalCards };
+}
+
+function cardsFrom(sourceMarkdown: string, edits: CardEdits | undefined, only?: string[]): StudyCard[] {
+  return cardsAndDroppedEdits(sourceMarkdown, edits, only).cards;
 }
 
 function throwFirstOverrideRefusal(refusals: OverrideRefusal[]): void {
@@ -155,7 +168,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
         overrides: input.overrides,
         candidates: result.candidates,
         protectedSpans: result.protectedSpans,
-        normalization: input.normalization
+        normalization: input.normalization,
+        failFast: true
       });
       throwFirstOverrideRefusal(validation.refusals);
       return result;
@@ -214,11 +228,16 @@ export const API_ROUTES: readonly ApiRoute[] = [
     path: '/api/cards',
     handle: (body) => {
       const input = parseCardsRequest(body);
-      const cards = cardsFrom(input.sourceMarkdown, input.edits);
       // Saved edits the notes no longer allow (duplicate, answer leak, over the
       // cap) are reported so the client can tell the learner, not drop them silently.
-      const droppedEdits = droppedEditCounts(extractCards(input.sourceMarkdown), input.edits);
-      return droppedEdits.changed || droppedEdits.added ? { cards, droppedEdits } : { cards };
+      const { cards, droppedEdits, totalCards } = cardsAndDroppedEdits(input.sourceMarkdown, input.edits);
+      // Notes past the card cap say how many cards they hold, in the same way.
+      const truncated = totalCards > MAX_CARDS && totalCards > cards.length;
+      return {
+        cards,
+        ...(droppedEdits.changed || droppedEdits.added ? { droppedEdits } : {}),
+        ...(truncated ? { totalCards, truncated: true as const } : {})
+      };
     }
   },
   {

@@ -62,7 +62,7 @@ type ExtractedCard = { card: StudyCard; termRange: SourceRange };
 function extractCardRecords(
   sourceMarkdown: string,
   parsedInput?: ParsedDocument,
-): ExtractedCard[] {
+): { records: ExtractedCard[]; totalCards: number } {
   const parsed = parsedInput ?? parseMarkdownDocument(sourceMarkdown);
   const { prose, rows } = collectUnits(parsed);
 
@@ -88,6 +88,8 @@ function extractCardRecords(
     protectedIndex.covers(range.start, range.end);
 
   const records: ExtractedCard[] = [];
+  /** Cards past MAX_CARDS are counted, not kept, so callers can say what the notes hold. */
+  let totalCards = 0;
   const seenTerms = new Set<string>();
   const seenDefinitions = new Set<string>();
   const promptVisibility = new Map<string, ReturnType<typeof createAnswerVisibility>>();
@@ -119,9 +121,10 @@ function extractCardRecords(
     if (!termKey || !definitionKey || termKey === definitionKey) return;
     if (answerVisibleInPrompt(definition, term)) return;
     if (seenTerms.has(termKey) || seenDefinitions.has(definitionKey)) return;
-    if (records.length >= MAX_CARDS) return;
     seenTerms.add(termKey);
     seenDefinitions.add(definitionKey);
+    totalCards += 1;
+    if (records.length >= MAX_CARDS) return;
     records.push({
       card: { id: cardId(kind, term, definition), kind, term: term.trim(), definition: definition.trim(), context, line },
       termRange,
@@ -181,7 +184,9 @@ function extractCardRecords(
         const whole = mappedRange(block);
         const lines = glossary.get(block);
         if (lines) {
-          const before = records.length;
+          // Counted, not kept: past the card cap no record is added, and the
+          // block must still not fall through to cards it never yields.
+          const before = totalCards;
           for (const def of lines) {
             const termRange = mappedRange(block, def.termIndex, def.termIndex + def.term.length);
             const definitionRange = mappedRange(block, def.definitionIndex, def.definitionIndex + def.definition.length);
@@ -191,7 +196,7 @@ function extractCardRecords(
               add('definition', def.term, def.definition, context, block.line + sourceLines(block).slice(0, def.termIndex).split('\n').length - 1, termRange);
             }
           }
-          if (records.length > before) return;
+          if (totalCards > before) return;
         }
         if (block.list) {
           const explicitDef = definitionFrom(block.text);
@@ -304,7 +309,7 @@ function extractCardRecords(
     });
   }
   items.sort((a, b) => a.line - b.line).forEach((item) => item.run());
-  return records;
+  return { records, totalCards };
 }
 
 /** Cards plus the source range of each card's answer side. Callers that need
@@ -313,18 +318,28 @@ function extractCardRecords(
 export type ExtractedCardFacts = {
   cards: StudyCard[];
   termRanges: SourceRange[];
+  /** How many cards the notes produce before the MAX_CARDS cap (equal to cards.length at or under it). */
+  totalCards: number;
 };
 
 export function extractCardFacts(
   sourceMarkdown: string,
   parsedInput?: ParsedDocument,
 ): ExtractedCardFacts {
-  const parsed = parsedInput ?? parseMarkdownDocument(sourceMarkdown);
-  const records = extractCardRecords(sourceMarkdown, parsed);
-  return {
-    cards: records.map((record) => record.card),
-    termRanges: records.map((record) => record.termRange),
-  };
+  // Pathological Markdown (parser/extraction failure) degrades to no cards
+  // instead of throwing, mirroring generate/analyze: callers turn an empty
+  // card list into the documented no-candidates problem, never a crash.
+  try {
+    const parsed = parsedInput ?? parseMarkdownDocument(sourceMarkdown);
+    const { records, totalCards } = extractCardRecords(sourceMarkdown, parsed);
+    return {
+      cards: records.map((record) => record.card),
+      termRanges: records.map((record) => record.termRange),
+      totalCards,
+    };
+  } catch {
+    return { cards: [], termRanges: [], totalCards: 0 };
+  }
 }
 
 /** Extract study cards from Markdown notes. Same input, same cards, same order. */

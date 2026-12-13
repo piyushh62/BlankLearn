@@ -27,6 +27,15 @@ let channel: BroadcastChannel | null = null;
 const writeVersions = new Map<string, number>();
 const durableValues = new Map<string, string>();
 /**
+ * The newest queued-but-not-started write per key (#4). Typing in a note
+ * rewrites its whole collection per keystroke; when those writes queue up
+ * behind a busy transaction, every superseded one can be skipped whole —
+ * the newest carries the latest value, its merge base is the durable value
+ * the skipped writes never changed, and the journal slot already holds only
+ * the newest patch for the key (cleared under the version guard below).
+ */
+const pendingWriteByKey = new Map<string, object>();
+/**
  * Per-key version counter (#275, for the future sync in #290): every committed
  * write bumps its key's version and stamps the time, in the same transaction
  * and in one small meta row beside the entries. Deletes keep their row as a
@@ -73,37 +82,130 @@ const randomWriter = (): string => {
 const journalWriter = randomWriter();
 let journalSeq = 0;
 
-function journalKeyFor(op: Pick<JournalOperation, 'op' | 'key'>): string {
-  return `${JOURNAL_PREFIX}${journalWriter}:${encodeURIComponent(op.op === 'clear' ? '__clear__' : op.key)}`;
+const JOURNAL_MAX_CHARS = 1_000_000;
+
+function journalKeyFor(op: Pick<JournalOperation, 'op' | 'key'>, part?: number): string {
+  const base = `${JOURNAL_PREFIX}${journalWriter}:${encodeURIComponent(op.op === 'clear' ? '__clear__' : op.key)}`;
+  return part === undefined ? base : `${base}#${part}`;
 }
 
-/** Write one pending operation to this tab's journal before IndexedDB starts it. */
-function writeJournal(op: Omit<JournalOperation, 'v' | 'writer' | 'seq' | 'time'>): string | null {
+/** Remove this tab's journal slots for one target: its slot and any chunk parts. */
+function clearJournalSlotsFor(op: Pick<JournalOperation, 'op' | 'key'>): void {
+  const local = nativeLocalStorage();
+  if (!local) return;
+  const base = journalKeyFor(op);
+  for (let i = local.length - 1; i >= 0; i -= 1) {
+    const key = local.key(i);
+    if (key === base || key?.startsWith(`${base}#`)) {
+      try {
+        local.removeItem(key);
+      } catch {
+        // Best effort; a leftover operation replays idempotently.
+      }
+    }
+  }
+}
+
+/**
+ * Write a patch journal, splitting one that exceeds a single slot across
+ * numbered part slots (#3): bulk imports are exactly the writes that take
+ * longest to commit, so they need the crash copy most. Each part is a
+ * complete patch carrying the full row order and a disjoint slice of the
+ * upserts/removals, so replay applies them in seq order and lands on the
+ * same collection. A part that still does not fit alone (one huge row, or
+ * an order longer than a slot) is left unjournaled rather than oversize,
+ * but its removals still journal in a removes-only chunk (W3-07), so staged
+ * deletions survive a crash even when the huge row itself cannot.
+ */
+function writePatchJournal(op: { op: 'patch'; key: string; upserts: TableRow[]; removeIds: string[]; order: string[] }): string[] {
+  clearJournalSlotsFor(op);
+  const ids: string[] = [];
+  const entryFor = (upserts: TableRow[], removeIds: string[], order: string[]): JournalOperation => ({
+    v: 1,
+    writer: journalWriter,
+    seq: ++journalSeq,
+    time: Date.now(),
+    op: 'patch',
+    key: op.key,
+    upserts,
+    removeIds,
+    order
+  });
+  const tryWrite = (entry: JournalOperation): boolean => {
+    const text = JSON.stringify(entry);
+    if (text.length > JOURNAL_MAX_CHARS) return false;
+    const id = journalKeyFor(op, ids.length);
+    nativeLocalStorage()?.setItem(id, text);
+    ids.push(id);
+    return true;
+  };
+  // Journal only removals, with the full order when it fits beside them.
+  // Replay applies a removal even when its row is absent from `order`, so a
+  // single removal whose order alone overflows a slot still journals with
+  // an empty order rather than vanishing with the oversize upsert.
+  const writeRemovesOnly = (removeIds: string[]): void => {
+    if (!removeIds.length) return;
+    if (tryWrite(entryFor([], removeIds, op.order))) return;
+    if (removeIds.length > 1) {
+      const mid = Math.ceil(removeIds.length / 2);
+      writeRemovesOnly(removeIds.slice(0, mid));
+      writeRemovesOnly(removeIds.slice(mid));
+      return;
+    }
+    tryWrite(entryFor([], removeIds, []));
+  };
+  const writeChunk = (upserts: TableRow[], removeIds: string[]): void => {
+    if (tryWrite(entryFor(upserts, removeIds, op.order))) return;
+    if (upserts.length > 1) {
+      const mid = Math.ceil(upserts.length / 2);
+      writeChunk(upserts.slice(0, mid), removeIds);
+      writeChunk(upserts.slice(mid), []);
+      return;
+    }
+    if (removeIds.length > 1) {
+      const mid = Math.ceil(removeIds.length / 2);
+      writeChunk(upserts, removeIds.slice(0, mid));
+      writeChunk([], removeIds.slice(mid));
+      return;
+    }
+    // One oversize upsert (or an oversize order) cannot journal; its
+    // removals still can, on their own.
+    writeRemovesOnly(removeIds);
+  };
+  writeChunk(op.upserts, op.removeIds);
+  return ids;
+}
+
+/** Write one pending operation to this tab's journal before IndexedDB starts it. Returns its slot ids. */
+function writeJournal(op: Omit<JournalOperation, 'v' | 'writer' | 'seq' | 'time'>): string[] {
   try {
+    if (op.op === 'patch') return writePatchJournal({ op: 'patch', key: op.key, upserts: op.upserts ?? [], removeIds: op.removeIds ?? [], order: op.order ?? [] });
     const seq = ++journalSeq;
     const id = journalKeyFor(op);
     const entry: JournalOperation = { v: 1, writer: journalWriter, seq, time: Date.now(), ...op };
     const text = JSON.stringify(entry);
-    // A journal row this large cannot fit in the small synchronous journal
-    // anyway. Remove the superseded operation first: replaying it after the
-    // larger committed write would restore stale bytes.
-    if (text.length > 1_000_000) {
-      clearJournalEntry(id);
-      return null;
+    // A whole-value journal row this large cannot fit in the small
+    // synchronous journal anyway. Remove the superseded operation first:
+    // replaying it after the larger committed write would restore stale bytes.
+    // (Collection writes journal as patches above, chunked to fit.)
+    if (text.length > JOURNAL_MAX_CHARS) {
+      clearJournalSlotsFor(op);
+      return [];
     }
     // The writer id keeps one tab's cleanup from erasing another tab's copy;
     // one slot per key keeps rapid typing from filling the small journal with
     // superseded snapshots.
+    clearJournalSlotsFor(op);
     nativeLocalStorage()?.setItem(id, text);
-    return id;
+    return [id];
   } catch {
-    clearJournalEntry(journalKeyFor(op));
-    return null;
+    clearJournalSlotsFor(op);
+    return [];
   }
 }
 
 /** Compact a whole-value write to changed rows when it is an id-keyed collection. */
-function writeJournalForPut(key: string, value: string, base: string | null): string | null {
+function writeJournalForPut(key: string, value: string, base: string | null): string[] {
   const beforeRows = rowsWithIds(base);
   const nextRows = rowsWithIds(value);
   if (beforeRows && nextRows) {
@@ -116,12 +218,14 @@ function writeJournalForPut(key: string, value: string, base: string | null): st
   return writeJournal({ op: 'put', key, value, base });
 }
 
-function clearJournalEntry(id: string | null): void {
+function clearJournalEntry(id: string | readonly string[] | null): void {
   if (!id) return;
-  try {
-    nativeLocalStorage()?.removeItem(id);
-  } catch {
-    // A leftover operation replays idempotently on the next launch.
+  for (const slot of typeof id === 'string' ? [id] : id) {
+    try {
+      nativeLocalStorage()?.removeItem(slot);
+    } catch {
+      // A leftover operation replays idempotently on the next launch.
+    }
   }
 }
 
@@ -147,18 +251,22 @@ function clearJournalEntriesBefore(cutoff: number): void {
 }
 
 /** Drop every pending write journal, including other tabs'. Deleted data must not replay back. */
-export function forgetClientStorageJournals(): void {
+function forgetJournalSlotsExcept(keep: ReadonlySet<string>): void {
   const local = nativeLocalStorage();
   if (!local) return;
   for (let i = local.length - 1; i >= 0; i -= 1) {
     const key = local.key(i);
-    if (!key?.startsWith(JOURNAL_PREFIX)) continue;
+    if (!key?.startsWith(JOURNAL_PREFIX) || keep.has(key)) continue;
     try {
       local.removeItem(key);
     } catch {
       // Best effort.
     }
   }
+}
+
+export function forgetClientStorageJournals(): void {
+  forgetJournalSlotsExcept(new Set());
 }
 
 function parseJournal(key: string, text: string): { id: string; entry: JournalOperation } | null {
@@ -257,6 +365,12 @@ function sameJson(a: unknown, b: unknown): boolean {
   return false;
 }
 
+/** A row's numeric `updatedAt`, or null when it has none that can be compared. */
+function rowUpdatedAt(row: TableRow | undefined): number | null {
+  const value = row?.updatedAt;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 /** Three-way merge collection-shaped arrays by id, so concurrent tabs keep each other's rows. */
 function mergeRows(base: readonly TableRow[], current: readonly TableRow[], next: readonly TableRow[]): TableRow[] {
   const byId = (rows: readonly TableRow[]) => new Map(rows.map((row) => [row.id, row]));
@@ -269,9 +383,18 @@ function mergeRows(base: readonly TableRow[], current: readonly TableRow[], next
     const old = before.get(id);
     const shared = stored.get(id);
     const own = ours.get(id);
-    // Rows unchanged on one side take the other side's change. A true conflict
-    // over the same row keeps this write, while non-conflicting rows survive.
-    const chosen = sameJson(own, old) ? shared : sameJson(shared, old) ? own : own;
+    // Rows unchanged on one side take the other side's change. When both
+    // sides changed the same row, the larger numeric `updatedAt` wins — a
+    // replayed journal must never regress a row another tab committed newer
+    // (W3-03 tie/missing timestamps keep keeping this write)…
+    if (!sameJson(own, old) && !sameJson(shared, old)) {
+      const ownAt = rowUpdatedAt(own);
+      const sharedAt = rowUpdatedAt(shared);
+      const chosen = ownAt !== null && sharedAt !== null && sharedAt > ownAt ? shared : own;
+      if (chosen !== undefined) out.push(chosen);
+      continue;
+    }
+    const chosen = sameJson(own, old) ? shared : own;
     if (chosen !== undefined) out.push(chosen);
   }
   return out;
@@ -281,9 +404,53 @@ function mergeRows(base: readonly TableRow[], current: readonly TableRow[], next
  * Merge the value this tab wrote (`next`) with what another tab committed first.
  * `base` is what this tab had before writing; null means no key was present.
  */
+function parseRecord(text: string | null): Record<string, unknown> | null {
+  if (text === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const isSessionObject = (value: Record<string, unknown> | null): value is Record<string, unknown> =>
+  value !== null && value.version === 1 && 'sourceMarkdown' in value && ('answersBySet' in value || 'draftMarkdown' in value);
+
+/**
+ * Merge a study session another tab saved over ours (#2). Fields this write
+ * did not change since the base take the stored value, and per-set saved
+ * answers are unioned (this write wins a set both tabs changed), so two tabs
+ * studying different sets keep each other's unfinished answers. Deletions of
+ * a per-set entry only land when no other tab changed the session in between
+ * (the same-value early returns above), never over a concurrent save.
+ */
+function mergeSessionText(base: string | null, current: string, next: string): string | null {
+  const nextObject = parseRecord(next);
+  const currentObject = parseRecord(current);
+  if (!isSessionObject(nextObject) || !isSessionObject(currentObject)) return null;
+  const baseObject = parseRecord(base) ?? {};
+  const merged: Record<string, unknown> = {};
+  for (const key of [...Object.keys(nextObject), ...Object.keys(currentObject), ...Object.keys(baseObject)]) {
+    if (key in merged) continue;
+    if (key === 'answersBySet') {
+      const asRecord = (value: unknown): Record<string, unknown> =>
+        value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+      const union = { ...asRecord(currentObject.answersBySet), ...asRecord(nextObject.answersBySet) };
+      if (Object.keys(union).length || 'answersBySet' in nextObject || 'answersBySet' in currentObject) merged.answersBySet = union;
+      continue;
+    }
+    const chosen = sameJson(nextObject[key], baseObject[key]) ? currentObject[key] : nextObject[key];
+    if (chosen !== undefined) merged[key] = chosen;
+  }
+  return JSON.stringify(merged);
+}
+
 export function mergeStoredText(base: string | null, current: string | null, next: string): string {
   if (current === null || current === base) return next;
   if (next === base) return current;
+  const session = mergeSessionText(base, current, next);
+  if (session !== null) return session;
   const beforeRows = rowsWithIds(base) ?? [];
   const storedRows = rowsWithIds(current);
   const ownRows = rowsWithIds(next);
@@ -353,29 +520,69 @@ function writeMergedRaw(key: string, value: string, base: string | null): Promis
 }
 
 
-/** Apply a compact row journal to the current collection value. */
-function applyRowsPatch(currentText: string | null, upserts: readonly TableRow[], removeIds: readonly string[], order: readonly string[]): string {
+/**
+ * Apply a compact row journal to the current collection value. `journalTime`
+ * is the journal's own time on replay: a removal is skipped when the
+ * committed row's numeric `updatedAt` is newer than it, so a crashed tab's
+ * staged delete cannot delete a row another tab committed since (W3-03).
+ */
+function applyRowsPatch(
+  currentText: string | null,
+  upserts: readonly TableRow[],
+  removeIds: readonly string[],
+  order: readonly string[],
+  journalTime?: number
+): string {
   const currentRows = rowsWithIds(currentText) ?? [];
   const current = new Map(currentRows.map((row) => [row.id, row]));
   const changed = new Map(upserts.filter((row) => row && typeof row.id === 'string').map((row) => [row.id, row]));
-  const removed = new Set(removeIds);
+  const removed = new Set(
+    removeIds.filter((id) => {
+      if (journalTime === undefined) return true;
+      const committedAt = rowUpdatedAt(current.get(id));
+      return committedAt === null || committedAt <= journalTime;
+    })
+  );
   const ordered = new Set(order);
+  // A journaled upsert is older than the committed row when the other tab
+  // edited after this write was journaled but before it crashed (#10):
+  // replaying it must not regress the newer row. Rows carry updatedAt.
+  const pickRow = (id: string): TableRow | undefined => {
+    const incoming = changed.get(id);
+    const committed = current.get(id);
+    if (
+      incoming &&
+      committed &&
+      typeof incoming.updatedAt === 'number' &&
+      typeof committed.updatedAt === 'number' &&
+      incoming.updatedAt < committed.updatedAt
+    ) {
+      return committed;
+    }
+    return incoming ?? committed;
+  };
   const out: TableRow[] = [];
   for (const id of order) {
     if (removed.has(id)) continue;
-    const row = changed.get(id) ?? current.get(id);
+    const row = pickRow(id);
     if (row) out.push(row);
   }
   // Rows another tab added after this write was journaled are not in its order;
   // keep them rather than treating the whole value as a replacement.
   for (const row of currentRows) {
-    if (!ordered.has(row.id) && !removed.has(row.id)) out.push(changed.get(row.id) ?? row);
+    if (!ordered.has(row.id) && !removed.has(row.id)) out.push(pickRow(row.id) ?? row);
   }
   return JSON.stringify(out);
 }
 
 /** Commit a compact row patch atomically against the newest stored collection. */
-function writePatchRaw(key: string, upserts: readonly TableRow[], removeIds: readonly string[], order: readonly string[]): Promise<string> {
+function writePatchRaw(
+  key: string,
+  upserts: readonly TableRow[],
+  removeIds: readonly string[],
+  order: readonly string[],
+  journalTime?: number
+): Promise<string> {
   const db = database;
   if (!db) return Promise.reject(new Error('IndexedDB is not open'));
   return new Promise((resolve, reject) => {
@@ -386,7 +593,7 @@ function writePatchRaw(key: string, upserts: readonly TableRow[], removeIds: rea
     existing.onsuccess = () => {
       const row = existing.result as Entry | undefined;
       const current = typeof row?.value === 'string' ? row.value : null;
-      committed = applyRowsPatch(current, upserts, removeIds, order);
+      committed = applyRowsPatch(current, upserts, removeIds, order, journalTime);
       store.put({ key, value: committed });
       bumpVersionsInTx(store, [key]);
     };
@@ -524,7 +731,7 @@ async function migrateLocalStorage(db: IDBDatabase): Promise<void> {
         const committed = await writeMergedRaw(entry.key, entry.value, entry.base ?? null);
         if ((await readEntry(db, entry.key)) !== committed) throw new Error('IndexedDB journal replay could not be read back');
       } else if (entry.op === 'patch') {
-        const committed = await writePatchRaw(entry.key, entry.upserts ?? [], entry.removeIds ?? [], entry.order ?? []);
+        const committed = await writePatchRaw(entry.key, entry.upserts ?? [], entry.removeIds ?? [], entry.order ?? [], entry.time);
         if ((await readEntry(db, entry.key)) !== committed) throw new Error('IndexedDB journal replay could not be read back');
       } else if (entry.op === 'remove') {
         await writeRaw([], [entry.key]);
@@ -870,6 +1077,40 @@ export async function replaceClientStorageEntries(entries: Record<string, string
 }
 
 /**
+ * Delete every entry on behalf of "Delete everything" (#11). Other tabs'
+ * pending journals are forgotten, but this tab's clear journal stays until
+ * the wipe commits: closing the tab before the flush replays the clear on
+ * the next launch instead of resurrecting the library from the uncommitted
+ * removes. In localStorage mode the removes are synchronous already.
+ */
+export function clearAllClientStorageEntries(): void {
+  if (mode === 'localstorage') {
+    const local = nativeLocalStorage();
+    if (local) {
+      const keys: string[] = [];
+      for (let i = 0; i < local.length; i += 1) {
+        const key = local.key(i);
+        if (key?.startsWith(PREFIX)) keys.push(key);
+      }
+      for (const key of keys) clientStorage.removeItem(key);
+    }
+    forgetClientStorageJournals();
+    return;
+  }
+  const journalId = writeJournal({ op: 'clear', key: '' });
+  pendingWriteByKey.clear(); // queued puts are superseded by the wipe
+  forgetJournalSlotsExcept(new Set(journalId));
+  cache.clear();
+  broadcast(null, null);
+  enqueue('', async () => {
+    await replaceRaw([]);
+    durableValues.clear();
+    clearJournalEntry(journalId);
+    broadcastReplace();
+  });
+}
+
+/**
  * A synchronous Storage-shaped facade over the loaded IndexedDB cache. In
  * browsers without IndexedDB it delegates to localStorage unchanged.
  */
@@ -903,7 +1144,11 @@ export const clientStorage: Storage = {
     // itself is three-way merged and other tabs re-read it, so a stale broadcast
     // cannot reintroduce the whole-list overwrite localStorage had.
     broadcast(key, value);
+    const turn = {};
+    pendingWriteByKey.set(key, turn);
     enqueue(key, async () => {
+      if (pendingWriteByKey.get(key) !== turn) return; // superseded before starting (#4)
+      pendingWriteByKey.delete(key);
       const committed = await writeMergedRaw(key, value, base);
       durableValues.set(key, committed);
       if (writeVersions.get(key) === version) clearJournalEntry(journalId);
@@ -924,6 +1169,7 @@ export const clientStorage: Storage = {
     }
     const version = ++writeVersion;
     writeVersions.set(key, version);
+    pendingWriteByKey.delete(key); // a queued put to this key is superseded by the removal
     const journalId = writeJournal({ op: 'remove', key });
     cache.delete(key);
     broadcast(key, null);
@@ -948,6 +1194,7 @@ export const clientStorage: Storage = {
       return;
     }
     const journalId = writeJournal({ op: 'clear', key: '' });
+    pendingWriteByKey.clear(); // queued puts are superseded by the clear
     cache.clear();
     broadcast(null, null);
     enqueue('', async () => {

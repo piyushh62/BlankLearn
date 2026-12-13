@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { LIMITS, prepareCall, runTool, toolDefinitions, TOOLS, type ToolContext } from '../../src/client/ai/tools';
+import { findTool, LIMITS, prepareCall, runTool, toolDefinitions, TOOLS, type ToolContext } from '../../src/client/ai/tools';
+import { SET_MODE_IDS } from '../../src/client/modes';
 import { TOOLS_PROMPT } from '../../src/client/ai/chat';
 import { recentIdFor, titleFromMarkdown, type RecentQuiz } from '../../src/client/recent';
 import { SAMPLE_MARKDOWN } from '../../src/client/sample';
@@ -227,6 +228,10 @@ describe('the tool registry (AI-5)', () => {
     expect(await runTool('create_set', { title: 'x', cards: Array.from({ length: LIMITS.newCards + 1 }, () => ({ term: 'a', definition: 'b' })) }, ctx)).toMatchObject({
       error: expect.stringMatching(/cards: /)
     });
+    // Past the cap the model is told to split the list, never silently trimmed.
+    expect(await runTool('create_set', { title: 'x', cards: Array.from({ length: LIMITS.newCards + 1 }, () => ({ term: 'a', definition: 'b' })) }, ctx)).toMatchObject({
+      error: expect.stringMatching(/200 cards.*split/i)
+    });
     expect(ctx.addCards).not.toHaveBeenCalled();
     expect(ctx.createSet).not.toHaveBeenCalled();
   });
@@ -288,7 +293,13 @@ describe('read tools (AI-5)', () => {
 describe('write tools (AI-5)', () => {
   it('pass validated, trimmed input to the app paths and report what happened', async () => {
     const ctx = context();
-    expect(await runTool('create_set', { title: ' Cells ', cards: [{ term: ' ATP ', definition: 'energy' }] }, ctx)).toEqual({ setId: 'n3w5e7', title: 'Cells', cards: 1, folderId: null });
+    expect(await runTool('create_set', { title: ' Cells ', cards: [{ term: ' ATP ', definition: 'energy' }] }, ctx)).toEqual({
+      setId: 'n3w5e7',
+      title: 'Cells',
+      cards: 1,
+      folderId: null,
+      modesReady: []
+    });
     expect(ctx.createSet).toHaveBeenCalledWith([{ term: 'ATP', definition: 'energy' }], 'Cells', null);
     const pairs = [
       { term: 'ATP', definition: 'energy' },
@@ -296,7 +307,7 @@ describe('write tools (AI-5)', () => {
     ];
     expect(await runTool('add_cards', { setId: SAMPLE.id, cards: pairs }, ctx)).toEqual({ setId: SAMPLE.id, title: SAMPLE.title, added: 1, skipped: 1 });
     expect(ctx.addCards).toHaveBeenCalledWith(SAMPLE.id, pairs);
-    expect(await runTool('create_notes_set', { markdown: '# Cells\n\n**ATP** is energy.' }, ctx)).toEqual({ setId: 'n07e5', folderId: null });
+    expect(await runTool('create_notes_set', { markdown: '# Cells\n\n**ATP** is energy.' }, ctx)).toEqual({ setId: 'n07e5', folderId: null, modesReady: [] });
     expect(ctx.createNotesSet).toHaveBeenCalledWith('# Cells\n\n**ATP** is energy.', null);
   });
 
@@ -363,7 +374,7 @@ describe('library tools', () => {
     expect(ctx.createFolder).toHaveBeenCalledWith('Chemistry', null);
     expect(await runTool('create_note', { title: 'Cells', markdown: '# Cells\n\nBody.', folderId: 'folder001' }, ctx)).toEqual({ id: 'note00002', title: 'Cells', folderId: 'folder001' });
     expect(ctx.createNote).toHaveBeenCalledWith({ title: 'Cells', markdown: '# Cells\n\nBody.', folderId: 'folder001' });
-    const questions = [{ prompt: 'What makes ATP?', choices: ['Mitochondria', 'Nucleus'], answer: 0 }];
+    const questions = [{ prompt: 'Where is ATP made?', choices: ['Mitochondria', 'Nucleus'], answer: 0 }];
     expect(await runTool('create_quiz', { title: 'Cells quiz', questions }, ctx)).toEqual({ id: 'quiz00002', title: 'Cells quiz', questions: 1, folderId: null });
     expect(ctx.createQuiz).toHaveBeenCalledWith({ title: 'Cells quiz', questions: [{ ...questions[0], why: '' }], folderId: null });
   });
@@ -492,6 +503,80 @@ describe('study tools (screen parity)', () => {
     expect(ctx.openRoute).toHaveBeenCalledWith('#/review');
     expect(await runTool('open_screen', { destination: `#/set/${SAMPLE.id}/learn` }, ctx)).toMatchObject({ href: `#/set/${SAMPLE.id}/learn` });
     expect(await runTool('open_screen', { destination: '#/set/ffffffff/learn' }, ctx)).toMatchObject({ error: expect.stringContaining('Nothing saved has the id ffffffff') });
+  });
+
+  it('open_screen to a game mode reports the shortfall instead of opening, until the set can field it', async () => {
+    const twoCards = SAMPLE_CARDS.slice(0, 2);
+    const thin = context({ cards: vi.fn(async () => twoCards), openRoute: vi.fn(() => true) });
+    const refused = (await runTool('open_screen', { destination: `#/set/${SAMPLE.id}/memory` }, thin)) as Record<string, any>;
+    expect(refused.error).toContain('Memory needs 3 pairs with different terms and definitions; this set has 2');
+    expect(refused.error).toContain('add_cards');
+    expect(thin.openRoute).not.toHaveBeenCalled();
+    // Ungated modes still open on the same thin set.
+    expect(await runTool('open_screen', { destination: `#/set/${SAMPLE.id}/learn` }, thin)).toMatchObject({ href: `#/set/${SAMPLE.id}/learn` });
+    // And match, which needs only 2 pairs, opens too.
+    expect(await runTool('open_screen', { destination: `#/set/${SAMPLE.id}/match` }, thin)).toMatchObject({ href: `#/set/${SAMPLE.id}/match` });
+    // Once the set can field the game, memory opens.
+    const rich = context({ openRoute: vi.fn(() => true) });
+    expect(await runTool('open_screen', { destination: `#/set/${SAMPLE.id}/memory` }, rich)).toMatchObject({ href: `#/set/${SAMPLE.id}/memory` });
+  });
+
+  it('create_set and create_notes_set report which game modes the new set is ready for', async () => {
+    const ctx = context();
+    const small = (await runTool(
+      'create_set',
+      { title: 'Pets', cards: [{ term: 'Cat', definition: 'a pet' }, { term: 'Dog', definition: 'loyal animal' }] },
+      ctx
+    )) as Record<string, any>;
+    expect(small.modesReady).toEqual(['match']);
+    const big = (await runTool(
+      'create_set',
+      {
+        title: 'Animals',
+        cards: [
+          { term: 'Cat', definition: 'a pet' },
+          { term: 'Dog', definition: 'loyal animal' },
+          { term: 'Fish', definition: 'swims' },
+          { term: 'Bird', definition: 'flies' }
+        ]
+      },
+      ctx
+    )) as Record<string, any>;
+    expect(big.modesReady).toEqual(expect.arrayContaining(['match', 'memory', 'arcade', 'blocks', 'bonds', 'crossword', 'helix', 'truefalse', 'assemble']));
+    const fromNotes = (await runTool('create_notes_set', { markdown: SAMPLE_MARKDOWN }, ctx)) as Record<string, any>;
+    expect(fromNotes.setId).toBe('n07e5');
+    expect(fromNotes.modesReady).toContain('memory');
+  });
+
+  it('create_note returns the existing note for an identical save instead of a duplicate', async () => {
+    const ctx = context();
+    // The fake library already holds this note (title Cells, body below).
+    const again = (await runTool('create_note', { title: 'Cells', markdown: '# Cells\n\nATP is **energy** for the cell.' }, ctx)) as Record<string, any>;
+    expect(again).toMatchObject({ id: 'note00001', existing: true });
+    expect(ctx.createNote).not.toHaveBeenCalled();
+    const sameBody = (await runTool('create_note', { title: 'Cells', markdown: 'ATP is **energy** for the cell.' }, ctx)) as Record<string, any>;
+    expect(sameBody).toMatchObject({ id: 'note00001', existing: true });
+    const different = (await runTool('create_note', { title: 'Cells', markdown: '# Cells\n\nSomething new.' }, ctx)) as Record<string, any>;
+    expect(different.existing).toBeUndefined();
+    expect(ctx.createNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('create_quiz returns the existing quiz for identical title and questions', async () => {
+    const ctx = context();
+    const again = (await runTool(
+      'create_quiz',
+      { title: 'Cells quiz', questions: [{ prompt: 'What makes ATP?', choices: ['Mitochondria', 'Nucleus'], answer: 0 }] },
+      ctx
+    )) as Record<string, any>;
+    expect(again).toMatchObject({ id: 'quiz00001', existing: true });
+    expect(ctx.createQuiz).not.toHaveBeenCalled();
+    const changed = (await runTool(
+      'create_quiz',
+      { title: 'Cells quiz', questions: [{ prompt: 'What makes ATP?', choices: ['Mitochondria', 'Nucleus'], answer: 1 }] },
+      ctx
+    )) as Record<string, any>;
+    expect(changed.existing).toBeUndefined();
+    expect(ctx.createQuiz).toHaveBeenCalledTimes(1);
   });
 
   it('offer_choices shows checked choices and rejects unknown launch targets', async () => {
@@ -675,5 +760,25 @@ describe('more AI tools', () => {
   it('TOOLS_PROMPT names the new tools and stays short', () => {
     for (const name of ['get_weak_spots', 'add_quiz_questions', 'create_set_from_quiz', 'set_daily_goal']) expect(TOOLS_PROMPT).toContain(name);
     expect(TOOLS_PROMPT.length).toBeLessThan(2_200);
+  });
+
+  it('TOOLS_PROMPT tells the model to create then open a game in the same reply, in plain words', () => {
+    // Asked for a game: make enough cards, then open the mode in one reply.
+    expect(TOOLS_PROMPT).toContain('open_screen to #/set/<id>/<mode> in the same reply');
+    expect(TOOLS_PROMPT).toContain('8+ distinct term/definition pairs');
+    // Plain-word mappings name every game mode, and the Memory game is kept
+    // apart from the memory notebook tool.
+    for (const words of ['"memory game"', '"matching game"', '"crossword"', '"chemistry bonds/puzzle pieces"', '"DNA or type the answers"', '"true or false"', '"unscramble or build the formula"'])
+      expect(TOOLS_PROMPT).toContain(words);
+    for (const mode of ['match', 'memory', 'crossword', 'bonds', 'helix', 'truefalse', 'assemble']) expect(TOOLS_PROMPT).toContain(mode);
+    expect(TOOLS_PROMPT).toContain('not the memory notebook tool');
+  });
+
+  it('open_screen names every set mode and the deck address', () => {
+    const tool = findTool('open_screen');
+    expect(tool).toBeDefined();
+    for (const mode of SET_MODE_IDS) expect(tool!.description).toContain(`#/set/<id>/${mode}`);
+    expect(tool!.description).toContain('#/deck/<id>');
+    expect(tool!.description).toContain('#/set/<id> is the set home');
   });
 });

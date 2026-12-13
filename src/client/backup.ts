@@ -5,8 +5,18 @@
  * hold only 4 KB). AI keys are never in browser key/value storage, so never in a backup.
  */
 
-import { clientStorage, forgetClientStorageJournals, replaceClientStorageEntries } from './clientStorage';
+import { parseChat } from './ai/chat';
+import { parseConversations } from './ai/conversations';
+import { parseCreations } from './ai/create';
+import { clearAllClientStorageEntries, clientStorage, forgetClientStorageJournals, replaceClientStorageEntries } from './clientStorage';
+import { parseDeck } from './decks';
+import { parseFolder } from './folders';
+import { validMediaSnapshot } from './media';
+import { parseNote } from './notes';
+import { parseQuiz } from './quizzes';
+import { parseRecent } from './recent';
 import { parseSettings } from './settings';
+import { parsePersistedSession } from './storage';
 
 export const BACKUP_ALL_FORMAT = 'blanklearn-backup-v1';
 const PREFIX = 'blanklearn:';
@@ -27,6 +37,7 @@ const ALLOWED = [
   /^blanklearn:theme$/,
   /^blanklearn:rail$/,
   /^blanklearn:library-sort$/,
+  /^blanklearn:library-filter$/,
   /^blanklearn:pickup-hidden:v1$/,
   /^blanklearn:chat-model:v1$/,
   /^blanklearn:memory:v1$/
@@ -38,7 +49,18 @@ const MAX_LIBRARY_CHARS = 60_000_000;
 // whole source notes, so it gets the library cap too: dropping it on restore
 // would lose the learner's card edits along with the draft.
 const maxCharsFor = (key: string) =>
-  key === 'blanklearn:recent:v1' || key === 'blanklearn:notes:v1' || key === 'blanklearn:quizzes:v1' || key === 'blanklearn:decks:v1' || key.startsWith('blanklearn:set:v1:')
+  // Chat and Create histories grow without a library-style cap in the app
+  // itself, so the generic value cap would silently drop a long history.
+  key === 'blanklearn:recent:v1' ||
+  key === 'blanklearn:notes:v1' ||
+  key === 'blanklearn:quizzes:v1' ||
+  key === 'blanklearn:decks:v1' ||
+  key === 'blanklearn:folders:v1' ||
+  key === 'blanklearn:chat:v1' ||
+  key === 'blanklearn:chat:v2' ||
+  key === 'blanklearn:create:v1' ||
+  key === 'blanklearn:create:v2' ||
+  key.startsWith('blanklearn:set:v1:')
     ? MAX_LIBRARY_CHARS
     : MAX_VALUE_CHARS;
 
@@ -65,6 +87,8 @@ export type FullBackup = {
   entries: Record<string, string>;
   /** Keys in the file that a restore will leave out (unknown, or too large). Empty for backups this app wrote. */
   dropped: string[];
+  /** Collection keys whose rows were partly unreadable: only the readable rows are kept, and the restore dialog says so. */
+  partial?: string[];
   /** Chat pictures left out of this backup (their bytes live outside the entries). Count only. */
   chatImagesOmitted?: number;
 };
@@ -86,20 +110,177 @@ const DROPPED_LABELS: Record<string, string> = {
   'blanklearn:theme': 'appearance',
   'blanklearn:rail': 'sidebar state',
   'blanklearn:library-sort': 'library sort order',
+  'blanklearn:library-filter': 'the library type filter',
   'blanklearn:pickup-hidden:v1': 'the cleared Pick up list',
   'blanklearn:chat-model:v1': 'the Ask AI model choice',
   'blanklearn:memory:v1': 'memory'
 };
 
+const isRecordValue = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/** Whether parsing this surviving row lost sub-items inside it (a quiz question, a deck slide). */
+function lostSubRows(key: string, rawRow: unknown, parsedRow: unknown): boolean {
+  if (!isRecordValue(rawRow) || !isRecordValue(parsedRow)) return false;
+  if (key === 'blanklearn:quizzes:v1') {
+    const rawCount = Array.isArray(rawRow.questions) ? rawRow.questions.length : 0;
+    return !Array.isArray(parsedRow.questions) || parsedRow.questions.length !== rawCount;
+  }
+  if (key === 'blanklearn:decks:v1') {
+    const rawCount = Array.isArray(rawRow.slides) ? rawRow.slides.length : 0;
+    return !Array.isArray(parsedRow.slides) || parsedRow.slides.length !== rawCount;
+  }
+  return false;
+}
+
+/**
+ * The rows of a collection entry that its own parser accepts, or null when the
+ * entry is not a readable list at all. A backup is untrusted input: a truncated
+ * or hand-edited entry must never reach storage, where the collection decode
+ * would quietly turn it into an empty library. `survivingRaw` keeps the
+ * original JSON objects of the surviving rows, in file order, so a partly
+ * readable entry cleaned for restore keeps unknown or newer fields on them.
+ */
+function survivingRows(
+  key: string,
+  text: string
+): { rows: unknown[]; rawLength: number; survivingRaw: unknown[]; subRowDrops: boolean } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const parseRow = (row: unknown): unknown => {
+    switch (key) {
+      case 'blanklearn:recent:v1':
+        return parseRecent(JSON.stringify([row]))[0] ?? null;
+      case 'blanklearn:notes:v1':
+        return parseNote(row);
+      case 'blanklearn:quizzes:v1':
+        return parseQuiz(row);
+      case 'blanklearn:decks:v1':
+        return parseDeck(row);
+      case 'blanklearn:folders:v1':
+        return parseFolder(row);
+      default:
+        return row;
+    }
+  };
+  const rows: unknown[] = [];
+  const survivingRaw: unknown[] = [];
+  let subRowDrops = false;
+  parsed.forEach((row) => {
+    const parsedRow = parseRow(row);
+    if (parsedRow === null || parsedRow === undefined) return;
+    rows.push(parsedRow);
+    survivingRaw.push(row);
+    if (lostSubRows(key, row, parsedRow)) subRowDrops = true;
+  });
+  return { rows, rawLength: parsed.length, survivingRaw, subRowDrops };
+}
+
+const isCollectionKey = (key: string): boolean =>
+  key === 'blanklearn:recent:v1' ||
+  key === 'blanklearn:notes:v1' ||
+  key === 'blanklearn:quizzes:v1' ||
+  key === 'blanklearn:decks:v1' ||
+  key === 'blanklearn:folders:v1';
+
+/**
+ * Validate one collection entry before it may touch storage. `cleaned` is set
+ * only when some rows had to be dropped, so a sound entry restores byte for byte.
+ * `partial` also covers sub-row loss inside a surviving row (a dropped quiz
+ * question or deck slide): the entry itself is kept as written, and the dialog
+ * names it, so the loss is never silent. When rows were dropped the cleaned
+ * entry carries the surviving rows as their original JSON objects.
+ */
+function checkedCollectionEntry(
+  key: string,
+  value: string
+): { cleaned: string | null; droppedRows: boolean; partial: boolean } | null {
+  const read = survivingRows(key, value);
+  if (read === null) return null;
+  const droppedRows = read.survivingRaw.length !== read.rawLength;
+  if (!droppedRows) return { cleaned: null, droppedRows: false, partial: read.subRowDrops };
+  return { cleaned: JSON.stringify(read.survivingRaw), droppedRows: true, partial: true };
+}
+
+/** The JSON-valued entries validated before a restore may keep them (collections have their own check above). */
+function isValidatedJsonKey(key: string): boolean {
+  return (
+    key === 'blanklearn:v1' ||
+    key === 'blanklearn:chat:v1' ||
+    key === 'blanklearn:chat:v2' ||
+    key === 'blanklearn:create:v1' ||
+    key === 'blanklearn:create:v2' ||
+    key.startsWith('blanklearn:set:v1:') ||
+    key.startsWith('blanklearn:media:v1:')
+  );
+}
+
+/**
+ * Whether a validated JSON entry is unreadable: its text does not JSON-parse,
+ * or its own parser rejects it entirely while the text is non-empty. Valid
+ * empty values (`[]`, `{}`) parse fine and are not unreadable. A readable
+ * entry is kept byte for byte; only the unreadable kind is dropped and named,
+ * exactly like an unreadable collection entry.
+ */
+function isUnreadableJsonEntry(key: string, value: string): boolean {
+  if (!isValidatedJsonKey(key) || !value.trim()) return false;
+  if (key.startsWith('blanklearn:media:v1:')) return !validMediaSnapshot(key, value);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return true;
+  }
+  if (key === 'blanklearn:v1') {
+    if (parsePersistedSession(value) !== null) return false;
+    if (!isRecordValue(parsed)) return true;
+    if (Object.keys(parsed).length === 0) return false;
+    // The session parser also returns null for a valid session with nothing
+    // in it; that empty shape (right version, no content) loses nothing.
+    const hasContent =
+      (typeof parsed.sourceMarkdown === 'string' && parsed.sourceMarkdown !== '') ||
+      (typeof parsed.draftMarkdown === 'string' && parsed.draftMarkdown !== '') ||
+      parsed.exercise != null ||
+      parsed.generationInput != null ||
+      parsed.grade != null ||
+      (isRecordValue(parsed.answers) && Object.keys(parsed.answers).length > 0) ||
+      (isRecordValue(parsed.answersBySet) && Object.keys(parsed.answersBySet).length > 0);
+    return !(parsed.version === 1 && !hasContent);
+  }
+  if (key === 'blanklearn:chat:v1') {
+    if (!Array.isArray(parsed)) return true;
+    return parsed.length > 0 && parseChat(value).length === 0;
+  }
+  if (key === 'blanklearn:chat:v2') {
+    if (!Array.isArray(parsed)) return true;
+    return parsed.length > 0 && parseConversations(value).length === 0;
+  }
+  if (key === 'blanklearn:create:v1') {
+    // The Create parser sanitises any record field by field; only a
+    // non-record holds nothing it can read.
+    return !isRecordValue(parsed);
+  }
+  if (key === 'blanklearn:create:v2') {
+    if (!Array.isArray(parsed)) return true;
+    return parsed.length > 0 && parseCreations(value).length === 0;
+  }
+  // Set progress: the progress parser accepts any record, sanitising it
+  // field by field; only a non-record is rejected entirely.
+  return !isRecordValue(parsed);
+}
+
 /** What a backup holds, as "3 sets, 1 note"; empty when it has no sets, notes, quizzes or folders. */
 export function backupContents(backup: Pick<FullBackup, 'entries'>): string {
   const count = (key: string): number => {
-    try {
-      const list: unknown = JSON.parse(backup.entries[key] ?? '[]');
-      return Array.isArray(list) ? list.length : 0;
-    } catch {
-      return 0;
-    }
+    const text = backup.entries[key];
+    if (text === undefined) return 0;
+    // Count only rows the collection parser would keep, so the preview never
+    // promises notes a restore would silently drop.
+    return survivingRows(key, text)?.rows.length ?? 0;
   };
   const parts: Array<[number, string, string]> = [
     [count('blanklearn:recent:v1'), 'set', 'sets'],
@@ -168,6 +349,7 @@ export function buildFullBackup(
     exportedAt: now.toISOString(),
     entries,
     dropped: [],
+    partial: [],
     ...(chatImagesOmitted ? { chatImagesOmitted } : {})
   };
   return `${JSON.stringify({ format: backup.format, exportedAt: backup.exportedAt, entries: backup.entries, ...(chatImagesOmitted ? { chatImagesOmitted } : {}) })}\n`;
@@ -199,21 +381,60 @@ export function parseFullBackup(text: string): FullBackup | null {
   if (v.format !== BACKUP_ALL_FORMAT || !v.entries || typeof v.entries !== 'object' || Array.isArray(v.entries)) return null;
   const entries: Record<string, string> = {};
   const dropped: string[] = [];
+  const partial: string[] = [];
   for (const [key, val] of Object.entries(v.entries)) {
-    if (typeof val === 'string' && val.length <= maxCharsFor(key) && ALLOWED.some((re) => re.test(key))) entries[key] = cleanEntry(key, val);
-    else dropped.push(key);
+    if (typeof val !== 'string' || val.length > maxCharsFor(key) || !ALLOWED.some((re) => re.test(key))) {
+      dropped.push(key);
+      continue;
+    }
+    if (isCollectionKey(key)) {
+      // Validate the inner payload before anything is stored: an entry that
+      // is not a readable list is left out entirely, and one whose rows only
+      // partly read keeps just the readable rows — both are reported in the
+      // restore dialog instead of silently emptying a collection.
+      const checked = checkedCollectionEntry(key, val);
+      if (checked === null) {
+        dropped.push(key);
+        continue;
+      }
+      entries[key] = cleanEntry(key, checked.cleaned ?? val);
+      if (checked.partial) partial.push(key);
+      continue;
+    }
+    if (isUnreadableJsonEntry(key, val)) {
+      // The session, chats, Create histories, set progress and media payloads
+      // are validated too: an unreadable one is left out and named exactly
+      // like an unreadable collection, never stored verbatim to decode empty.
+      dropped.push(key);
+      continue;
+    }
+    entries[key] = cleanEntry(key, val);
   }
   const exportedAt = typeof v.exportedAt === 'string' && !Number.isNaN(Date.parse(v.exportedAt)) ? v.exportedAt : '';
   const chatImagesOmitted =
     typeof v.chatImagesOmitted === 'number' && Number.isFinite(v.chatImagesOmitted) && v.chatImagesOmitted > 0 && v.chatImagesOmitted <= 100_000
       ? Math.floor(v.chatImagesOmitted)
       : undefined;
-  return { format: BACKUP_ALL_FORMAT, exportedAt, entries, dropped: dropped.sort(), ...(chatImagesOmitted ? { chatImagesOmitted } : {}) };
+  return { format: BACKUP_ALL_FORMAT, exportedAt, entries, dropped: dropped.sort(), partial: partial.sort(), ...(chatImagesOmitted ? { chatImagesOmitted } : {}) };
 }
 
 /** Replace this browser's BlankLearn data with a backup. False when storage refused it; the old data is left in place. */
 export async function restoreFullBackup(backup: FullBackup, store: StorageLike | null = storage()): Promise<boolean> {
   if (!store) return false;
+  // All-or-nothing: validate every collection payload before storage is
+  // touched, so a malformed entry can never replace a working library with
+  // an empty one. parseFullBackup already drops or cleans such entries for
+  // the restore dialog; this guards direct callers too. The same guard covers
+  // the validated JSON entries (session, chats, Create, progress, media): a
+  // hand-built backup carrying an unreadable one is refused whole.
+  for (const [key, value] of Object.entries(backup.entries)) {
+    if (isCollectionKey(key)) {
+      const checked = typeof value === 'string' ? checkedCollectionEntry(key, value) : null;
+      if (checked === null || checked.droppedRows) return false;
+      continue;
+    }
+    if (isValidatedJsonKey(key) && (typeof value !== 'string' || isUnreadableJsonEntry(key, value))) return false;
+  }
   if (store === clientStorage) {
     try {
       await replaceClientStorageEntries(backup.entries);
@@ -242,10 +463,17 @@ export async function restoreFullBackup(backup: FullBackup, store: StorageLike |
 
 /** Remove every BlankLearn key from this browser. */
 export function deleteAllData(store: StorageLike | null = storage()): void {
-  for (const key of ownKeys(store)) store?.removeItem(key);
-  // Pending write journals from closed tabs would replay the deleted data on
-  // the next launch, so they go with it (this tab's own are cleared on commit).
-  if (store === clientStorage) forgetClientStorageJournals();
+  if (store === clientStorage) {
+    // Journaled clear (#11): the wipe is durable from this line on, even if
+    // the tab closes before its queued commit lands. Other tabs' pending
+    // journals are forgotten inside; this tab's clear slot stays until then.
+    clearAllClientStorageEntries();
+  } else {
+    for (const key of ownKeys(store)) store?.removeItem(key);
+    // Pending write journals from closed tabs would replay the deleted data on
+    // the next launch, so they go with it (this tab's own are cleared on commit).
+    forgetClientStorageJournals();
+  }
   // Chat picture blobs live in their own database; free them too (loaded lazily to keep this module light).
   void import('./ai/chatImages')
     .then((m) => m.clearAllChatImages())

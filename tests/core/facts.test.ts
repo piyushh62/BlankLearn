@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addedCardId, applyCardEdits, CLOZE_GAP, droppedEditCounts, extractCards, MAX_CARDS } from '../../src/core/facts';
+import { addedCardId, applyCardEdits, CLOZE_GAP, droppedEditCounts, extractCardFacts, extractCards, MAX_CARDS } from '../../src/core/facts';
 import { SAMPLE_MARKDOWN } from '../../src/client/sample';
 
 describe('extractCards', () => {
@@ -10,6 +10,28 @@ describe('extractCards', () => {
     expect(a.length).toBeGreaterThan(5);
     expect(new Set(a.map((c) => c.id)).size).toBe(a.length);
     for (const card of a) expect(card.id).toMatch(/^card_[0-9a-f]{16}$/);
+  });
+
+  it('counts cards past MAX_CARDS without keeping them, and never counts a duplicate twice', () => {
+    const lines = Array.from({ length: MAX_CARDS + 25 }, (_v, i) => `- **Topic${i}**: explanation number ${i} for lesson ${i}.`);
+    lines.push(lines[0]!);
+    const facts = extractCardFacts(lines.join('\n'));
+    expect(facts.cards).toHaveLength(MAX_CARDS);
+    expect(facts.totalCards).toBe(MAX_CARDS + 25);
+    expect(extractCardFacts(SAMPLE_MARKDOWN).totalCards).toBe(extractCards(SAMPLE_MARKDOWN).length);
+  });
+
+  it('counts a glossary block past MAX_CARDS the same as before the cap', () => {
+    // Past the cap a glossary block keeps no records; it must still not fall
+    // through to sentence cards the uncapped notes never produce.
+    const glossaryBlock = [
+      'Alpha: the first letter of the greek alphabet',
+      'Beta: the second letter of the greek alphabet',
+      'Plants use **sunlight** to make food in their leaves every day.'
+    ].join('\n');
+    const own = extractCards(glossaryBlock).length;
+    const pad = Array.from({ length: MAX_CARDS }, (_v, i) => `- **Topic${i}**: explanation number ${i} for lesson ${i}.`);
+    expect(extractCardFacts([...pad, '', glossaryBlock].join('\n')).totalCards).toBe(MAX_CARDS + own);
   });
 
   it('turns "**Term** means X" into a definition card', () => {

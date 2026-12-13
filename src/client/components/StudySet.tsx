@@ -8,7 +8,7 @@ import { downloadTextFile } from '../exportAnki';
 import { reconcileProgressCards, recordOutcomes, today } from '../progress';
 import type { ExamSettings } from '../exam';
 import { mediaAssetsForMarkdown, mediaIdsIn, restoreMediaAssets, sweepOrphanMediaSoon } from '../media';
-import { addAttempt, loadProgress, updateStoredProgress, type SetProgress } from '../studyStore';
+import { addAttempt, loadProgress, updateStoredProgress, withGameBest, type SetProgress } from '../studyStore';
 import { testOutcomes } from '../testOutcomes';
 import Flashcards from './Flashcards';
 import Learn from './Learn';
@@ -18,6 +18,7 @@ import ProgressPanel from './ProgressPanel';
 import SetCards from './SetCards';
 import type { OnAsk } from '../ai/ask';
 import type { AiSettings } from '../ai/connections';
+import { isScoredGame, type ScoredGameId, type StudyModeId } from '../modes';
 
 // Recall's Markdown/math renderer is large and this mode is opened rarely.
 const Recall = lazy(() => import('./Recall'));
@@ -29,25 +30,42 @@ const PracticeTest = lazy(() => import('./PracticeTest'));
 const Memory = lazy(() => import('./Memory'));
 const Arcade = lazy(() => import('./Arcade'));
 const Blocks = lazy(() => import('./Blocks'));
+const Bonds = lazy(() => import('./Bonds'));
+const Crossword = lazy(() => import('./Crossword'));
+const Helix = lazy(() => import('./Helix'));
+const TrueFalse = lazy(() => import('./TrueFalse'));
+const Assemble = lazy(() => import('./Assemble'));
+/** The newer games, all with the same props (gameShared.ts GameProps). */
+const SCORED_GAME_SCREENS: Record<ScoredGameId, typeof Bonds> = { bonds: Bonds, crossword: Crossword, helix: Helix, truefalse: TrueFalse, assemble: Assemble };
 
 /** A set's home (overview) or one of its study modes, each on its own page. */
-export type Mode = 'overview' | 'blanks' | 'flashcards' | 'learn' | 'test' | 'match' | 'memory' | 'arcade' | 'blocks' | 'recall';
-export type StudyModeId = Exclude<Mode, 'overview'>;
+export type Mode = 'overview' | StudyModeId;
+export type { StudyModeId };
 /**
  * The study modes, each named with the learning method it uses. Spaced review
  * (the Review screen) schedules what every mode records.
  */
-export const MODES: ReadonlyArray<{ id: StudyModeId; label: string; blurb: string; method: string; why: string }> = [
-  { id: 'blanks', label: 'Fill in blanks', blurb: 'Type the missing words in your own notes.', method: 'Cloze deletion', why: 'Recalling a word in its own sentence ties it to the context you will need it in.' },
-  { id: 'flashcards', label: 'Flashcards', blurb: 'Flip cards and sort what you know.', method: 'Active recall', why: 'Answering before you flip is what makes a memory stick, more than rereading.' },
-  { id: 'learn', label: 'Learn', blurb: 'Short rounds until every card is mastered.', method: 'Mastery learning', why: 'Cards move from multiple choice to typed answers, and missed ones come back until you get them.' },
-  { id: 'test', label: 'Test', blurb: 'A practice test, graded at the end.', method: 'Retrieval practice', why: 'Mixed question types under test conditions show what you actually know.' },
-  { id: 'match', label: 'Match', blurb: 'Pair terms and definitions against the clock.', method: 'Speed drill', why: 'Fast pairing builds quick, automatic links between a term and its meaning.' },
-  { id: 'memory', label: 'Memory', blurb: 'Flip face-down tiles to find each pair.', method: 'Concentration', why: 'Hunting for a pair you cannot see yet makes you hold term and meaning together in mind.' },
-  { id: 'arcade', label: 'Arcade', blurb: 'Pick the right answer before it lands.', method: 'Timed drill', why: 'Answering under a gentle clock turns slow recognition into quick recall.' },
-  { id: 'blocks', label: 'Blocks', blurb: 'Right answers earn pieces. Clear lines to score.', method: 'Block puzzle', why: 'Earning each piece keeps you answering, and placing it well keeps the pressure on.' },
-  { id: 'recall', label: 'Recall', blurb: 'Write all you remember, then see what you left out.', method: 'Free recall', why: 'Pulling everything from memory with no cues is the hardest and most durable kind of practice.' }
+export const MODES: ReadonlyArray<{ id: StudyModeId; label: string; blurb: string; method: string; why: string; kind: 'study' | 'game' }> = [
+  { id: 'blanks', label: 'Fill in blanks', blurb: 'Type the missing words in your own notes.', method: 'Cloze deletion', why: 'Recalling a word in its own sentence ties it to the context you will need it in.', kind: 'study' },
+  { id: 'flashcards', label: 'Flashcards', blurb: 'Flip cards and sort what you know.', method: 'Active recall', why: 'Answering before you flip is what makes a memory stick, more than rereading.', kind: 'study' },
+  { id: 'learn', label: 'Learn', blurb: 'Short rounds until every card is mastered.', method: 'Mastery learning', why: 'Cards move from multiple choice to typed answers, and missed ones come back until you get them.', kind: 'study' },
+  { id: 'test', label: 'Test', blurb: 'A practice test, graded at the end.', method: 'Retrieval practice', why: 'Mixed question types under test conditions show what you actually know.', kind: 'study' },
+  { id: 'recall', label: 'Recall', blurb: 'Write all you remember, then see what you left out.', method: 'Free recall', why: 'Pulling everything from memory with no cues is the hardest and most durable kind of practice.', kind: 'study' },
+  { id: 'match', label: 'Match', blurb: 'Pair terms and definitions against the clock.', method: 'Speed drill', why: 'Fast pairing builds quick, automatic links between a term and its meaning.', kind: 'game' },
+  { id: 'memory', label: 'Memory', blurb: 'Flip face-down tiles to find each pair.', method: 'Concentration', why: 'Hunting for a pair you cannot see yet makes you hold term and meaning together in mind.', kind: 'game' },
+  { id: 'arcade', label: 'Arcade', blurb: 'Pick the right answer before it lands.', method: 'Timed drill', why: 'Answering under a gentle clock turns slow recognition into quick recall.', kind: 'game' },
+  { id: 'blocks', label: 'Blocks', blurb: 'Right answers earn pieces. Clear lines to score.', method: 'Block puzzle', why: 'Earning each piece keeps you answering, and placing it well keeps the pressure on.', kind: 'game' },
+  { id: 'bonds', label: 'Bond Lab', blurb: 'Snap matching pieces into bonds, then survive the heat.', method: 'Pairing under stress', why: 'Weak interactions — hydrogen bonds, hydrophobic contacts, salt bridges — break as the heat rises, so hesitant pairs come straight back until they hold; disulfide bridges survive the heat.', kind: 'game' },
+  { id: 'crossword', label: 'Crossword', blurb: 'Fill the grid from the definitions.', method: 'Cued recall', why: 'Spelling each term into crossing letters makes you produce it exactly, not just recognise it.', kind: 'game' },
+  { id: 'helix', label: 'Helix', blurb: 'Type each term to add a base pair to the strand.', method: 'Typed recall', why: 'Producing the answer from the definition alone is harder than picking it, and that effort is what makes it last.', kind: 'game' },
+  { id: 'truefalse', label: 'True or false', blurb: 'Is this the right match? Decide fast.', method: 'Rapid verification', why: 'Judging near-misses quickly sharpens the line between terms you tend to confuse.', kind: 'game' },
+  { id: 'assemble', label: 'Assemble', blurb: 'Rebuild the term from scrambled pieces.', method: 'Reconstruction', why: 'Putting a term, formula or phrase back together piece by piece makes you notice its exact parts.', kind: 'game' }
 ];
+/** The set home lists study modes first, then games, each under a heading. */
+const MODE_GROUPS = [
+  { kind: 'study', title: 'Study', label: 'Study modes', modes: MODES.filter((m) => m.kind === 'study') },
+  { kind: 'game', title: 'Games', label: 'Games', modes: MODES.filter((m) => m.kind === 'game') }
+] as const;
 /** One colour per mode, the same as on the project page (styles.css .c-*). */
 export const MODE_COLOR: Record<StudyModeId, string> = {
   blanks: 'c-lime',
@@ -58,7 +76,12 @@ export const MODE_COLOR: Record<StudyModeId, string> = {
   memory: 'c-sky',
   arcade: 'c-rose',
   blocks: 'c-teal',
-  recall: 'c-coral'
+  recall: 'c-coral',
+  bonds: 'c-mint',
+  crossword: 'c-violet',
+  helix: 'c-lime',
+  truefalse: 'c-coral',
+  assemble: 'c-amber'
 };
 export const modeLabel = (mode: Mode): string => (mode === 'overview' ? 'Overview' : MODES.find((m) => m.id === mode)?.label ?? 'Overview');
 
@@ -68,6 +91,8 @@ export type StudySetState = {
   source: StudySource | null;
   cards: StudyCard[] | null;
   cardsError: string | null;
+  /** How many cards the notes produce when the 200-card cap trimmed them; absent or null when they fit. */
+  totalCards?: number | null;
   progress: SetProgress;
   updateProgress: (change: (progress: SetProgress) => SetProgress) => void;
   /** Resolve this set's cards, waiting for the in-flight request if needed. */
@@ -90,10 +115,17 @@ const hasEdits = (edits: CardEdits) => Boolean(edits.added?.length || edits.dele
 export const DROPPED_EDITS_NOTICE =
   "Some of your saved card edits couldn't be applied. The cards kept their original text, or a card you added is missing.";
 
+/** The one line shown when the notes hold more cards than the cap kept; null when they fit. */
+export function cardsTruncationNotice(shown: number, total: number | null | undefined): string | null {
+  if (total === null || total === undefined || total <= shown) return null;
+  return `Showing the first ${shown} of ${total} cards. Split the notes into smaller sets to study the rest.`;
+}
+
 /** Cards for the open notes (from the server) and this browser's progress on them. */
 export function useStudySet(setId: string | null, sourceMarkdown: string | null, onCardsNotice?: (message: string | null) => void): StudySetState {
   const [cards, setCards] = useState<StudyCard[] | null>(null);
   const [cardsError, setCardsError] = useState<string | null>(null);
+  const [totalCards, setTotalCards] = useState<number | null>(null);
   /** The last cards request failed in a way a retry may fix (#199). */
   const [cardsRetryable, setCardsRetryable] = useState(false);
   const [cardsAttempt, setCardsAttempt] = useState(0);
@@ -108,6 +140,7 @@ export function useStudySet(setId: string | null, sourceMarkdown: string | null,
     setProgress(loadProgress(setId ?? ''));
     setCards(null);
     setCardsError(null);
+    setTotalCards(null);
     setCardsRetryable(false);
     setCardsPending(false);
   }
@@ -152,7 +185,7 @@ export function useStudySet(setId: string | null, sourceMarkdown: string | null,
     cardsPendingRef.current = true;
     setCardsPending(true);
     const request = fetchCards(source, controller.signal)
-      .then(({ cards: next, droppedEdits }) => {
+      .then(({ cards: next, droppedEdits, totalCards: fetchedTotal }) => {
         if (droppedEdits && (droppedEdits.changed > 0 || droppedEdits.added > 0)) {
           onCardsNotice?.(DROPPED_EDITS_NOTICE);
         } else {
@@ -164,6 +197,7 @@ export function useStudySet(setId: string | null, sourceMarkdown: string | null,
         cardsPendingRef.current = false;
         setCardsPending(false);
         setCards(next);
+        setTotalCards(fetchedTotal ?? null);
         setCardsError(null);
         setCardsRetryable(false);
         updateProgress((p) => reconcileProgressCards(p, next));
@@ -174,6 +208,7 @@ export function useStudySet(setId: string | null, sourceMarkdown: string | null,
         cardsPendingRef.current = false;
         setCardsPending(false);
         setCards([]);
+        setTotalCards(null);
         setCardsRetryable(isTransient(err));
         setCardsError(
           err instanceof ApiError && err.status === 422
@@ -195,7 +230,7 @@ export function useStudySet(setId: string | null, sourceMarkdown: string | null,
   const retryCards = cardsError !== null && cardsRetryable ? retry : undefined;
   const cardsRetrying = cardsError !== null && cardsPending;
 
-  return { setId, source, cards, cardsError, progress, updateProgress, waitForCards, reload, retryCards, cardsRetrying };
+  return { setId, source, cards, cardsError, totalCards, progress, updateProgress, waitForCards, reload, retryCards, cardsRetrying };
 }
 
 const toggle = (list: readonly string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -335,6 +370,10 @@ function modeStat(id: StudyModeId, study: StudySetState, blanks: { answered: num
       const best = recallBest(progress);
       return best === null ? 'not tried yet' : `best ${best}%`;
     }
+    default: {
+      const best = progress.gameBest?.[id];
+      return best === undefined ? 'not played yet' : `best ${best}`;
+    }
   }
 }
 
@@ -349,31 +388,44 @@ type HomeProps = {
 
 /** The set home: one button per study mode, then progress. The card list follows (SetCardList). */
 export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange }: HomeProps) {
-  const { cards, cardsError, progress } = study;
+  const { cards, cardsError, progress, totalCards } = study;
   const noCards = cards !== null && (cardsError !== null || cards.length === 0);
+  const truncationNotice = cards ? cardsTruncationNotice(cards.length, totalCards) : null;
   return (
     <>
-      <nav className="mode-grid" aria-label="Study modes">
-        {MODES.map((m, i) => {
-          const stat = m.id === 'blanks' || cards ? modeStat(m.id, study, blanks) : null;
-          return (
-            <button key={m.id} type="button" className={`mode-card ${MODE_COLOR[m.id]}`} onClick={() => onOpen(m.id)}>
-              <span className="mode-card-top" aria-hidden="true">
-                <span className="mode-block">
-                  <NavIcon name={m.id} />
-                </span>
-                <span className="mode-num">{String(i + 1).padStart(2, '0')}</span>
-              </span>
-              <span className="mode-card-title">{m.label}</span>
-              <span className="mode-card-method" title={m.why}>
-                {m.method}
-              </span>
-              <span className="mode-card-blurb">{m.id !== 'blanks' && noCards ? 'Needs cards first.' : m.blurb}</span>
-              {stat && <span className="mode-card-stat">{stat}</span>}
-            </button>
-          );
-        })}
-      </nav>
+      {truncationNotice && (
+        <p className="meta" role="status">
+          {truncationNotice}
+        </p>
+      )}
+      {MODE_GROUPS.map((group) => (
+        <section key={group.kind} className="mode-group" aria-labelledby={`mode-group-${group.kind}`}>
+          <h2 className="mode-group-title" id={`mode-group-${group.kind}`}>
+            {group.title}
+          </h2>
+          <nav className="mode-grid" aria-label={group.label}>
+            {group.modes.map((m) => {
+              const stat = m.id === 'blanks' || cards ? modeStat(m.id, study, blanks) : null;
+              return (
+                <button key={m.id} type="button" className={`mode-card ${MODE_COLOR[m.id]}`} onClick={() => onOpen(m.id)}>
+                  <span className="mode-card-top" aria-hidden="true">
+                    <span className="mode-block">
+                      <NavIcon name={m.id} />
+                    </span>
+                    <span className="mode-num">{String(MODES.indexOf(m) + 1).padStart(2, '0')}</span>
+                  </span>
+                  <span className="mode-card-title">{m.label}</span>
+                  <span className="mode-card-method" title={m.why}>
+                    {m.method}
+                  </span>
+                  <span className="mode-card-blurb">{m.id !== 'blanks' && noCards ? 'Needs cards first.' : m.blurb}</span>
+                  {stat && <span className="mode-card-stat">{stat}</span>}
+                </button>
+              );
+            })}
+          </nav>
+        </section>
+      ))}
       {cards && cards.length > 0 && (
         <ProgressPanel progress={progress} cards={cards} day={today()} onReview={onReview} exam={exam} onExamChange={onExamChange} />
       )}
@@ -493,6 +545,7 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
     return (
       <Flashcards
         cards={cards}
+        totalCards={study.totalCards}
         starred={progress.starred}
         known={progress.known}
         learning={progress.learning}
@@ -598,6 +651,20 @@ export function StudyMode({ mode, title, difficulty, study, onAsk, ai, onOpenMod
           onAnswered={(id, outcome) => answered(id, outcome)}
           onFinish={(score) => updateProgress((p) => ({ ...p, blocksBest: Math.max(p.blocksBest ?? 0, score) }))}
           onRoundDone={(round) => updateProgress((p) => addAttempt(p, { at: Date.now(), mode: 'blocks', ...round }))}
+        />
+      </Suspense>
+    );
+  }
+  if (isScoredGame(mode)) {
+    const Game = SCORED_GAME_SCREENS[mode];
+    return (
+      <Suspense fallback={<CardsLoading />}>
+        <Game
+          cards={cards}
+          best={progress.gameBest?.[mode] ?? null}
+          onAnswered={(id, outcome) => answered(id, outcome)}
+          onFinish={(score) => updateProgress((p) => withGameBest(p, mode, score))}
+          onRoundDone={(round) => updateProgress((p) => addAttempt(p, { at: Date.now(), mode, ...round }))}
         />
       </Suspense>
     );

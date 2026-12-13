@@ -167,26 +167,109 @@ export function serializeSession(session: Omit<PersistedSession, 'version'>): st
   return JSON.stringify({ ...session, version: SESSION_VERSION });
 }
 
+/**
+ * The session text this tab last loaded or saved, per storage (#2). Two tabs
+ * each hold a snapshot and save the whole session object; remembering our own
+ * last write lets a save tell "the other tab saved since" (re-read below)
+ * apart from "we deleted this on purpose".
+ */
+const lastSessionByStorage = new WeakMap<StorageLike, string | null>();
+
 export function loadSession(storage: StorageLike | null = defaultStorage()): PersistedSession | null {
   if (!storage) return null;
   try {
-    return parsePersistedSession(storage.getItem(STORAGE_KEY));
+    const raw = storage.getItem(STORAGE_KEY);
+    lastSessionByStorage.set(storage, raw);
+    return parsePersistedSession(raw);
   } catch {
     return null;
   }
 }
+
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Three-way merge of our outgoing session with what is stored now, using the
+ * session this tab last saved as the base: fields we did not change take the
+ * stored value, per-set saved answers the other tab added survive, and
+ * deletions we made since our last save still land.
+ */
+function mergeWithStored(
+  base: PersistedSession,
+  stored: PersistedSession,
+  outgoing: Omit<PersistedSession, 'version'>
+): Omit<PersistedSession, 'version'> {
+  const pick = <K extends keyof Omit<PersistedSession, 'version'>>(field: K) =>
+    sameValue(outgoing[field], base[field]) ? stored[field] : outgoing[field];
+  const answersBySet: Record<string, StoredSetAnswers> = {};
+  for (const setId of new Set([...Object.keys(base.answersBySet), ...Object.keys(stored.answersBySet), ...Object.keys(outgoing.answersBySet)])) {
+    const chosen = sameValue(outgoing.answersBySet[setId], base.answersBySet[setId])
+      ? stored.answersBySet[setId]
+      : outgoing.answersBySet[setId];
+    if (chosen) answersBySet[setId] = chosen;
+  }
+  return {
+    sourceMarkdown: pick('sourceMarkdown'),
+    difficulty: pick('difficulty'),
+    setId: pick('setId'),
+    generationInput: pick('generationInput'),
+    exercise: pick('exercise'),
+    answers: pick('answers'),
+    answersBySet,
+    draftMarkdown: pick('draftMarkdown'),
+    grade: pick('grade'),
+    retryBlankIds: pick('retryBlankIds')
+  };
+}
+
+/** The session a tab that loaded nothing starts from: every field empty. */
+const EMPTY_SESSION: PersistedSession = {
+  version: SESSION_VERSION,
+  sourceMarkdown: '',
+  difficulty: 45,
+  setId: null,
+  generationInput: null,
+  exercise: null,
+  answers: {},
+  answersBySet: {},
+  draftMarkdown: '',
+  grade: null,
+  retryBlankIds: []
+};
 
 /** Store the open session; false when the browser refused. */
 export function saveSession(
   session: Omit<PersistedSession, 'version'>,
   storage: StorageLike | null = defaultStorage()
 ): boolean {
-  const text = serializeSession(session);
-  return persist(STORAGE_KEY, () => text, undefined, storage);
+  let outgoing = session;
+  if (storage) {
+    try {
+      const storedRaw = storage.getItem(STORAGE_KEY);
+      // No recorded load counts as loading nothing: the empty session is the
+      // base, so a stored session that changed since (or that this tab never
+      // loaded) merges instead of being overwritten by this first save.
+      const lastRaw = lastSessionByStorage.get(storage) ?? null;
+      if (storedRaw !== null && storedRaw !== lastRaw) {
+        const stored = parsePersistedSession(storedRaw);
+        if (stored) {
+          const base = parsePersistedSession(lastRaw) ?? EMPTY_SESSION;
+          outgoing = mergeWithStored(base, stored, session);
+        }
+      }
+    } catch {
+      // A refused re-read leaves the outgoing session to save as it was.
+    }
+  }
+  const text = serializeSession(outgoing);
+  const saved = persist(STORAGE_KEY, () => text, undefined, storage);
+  if (storage) lastSessionByStorage.set(storage, text);
+  return saved;
 }
 
 export function clearSavedSession(storage: StorageLike | null = defaultStorage()): void {
   forgetWrite(STORAGE_KEY);
+  if (storage) lastSessionByStorage.set(storage, null);
   if (!storage) return;
   try {
     storage.removeItem(STORAGE_KEY);

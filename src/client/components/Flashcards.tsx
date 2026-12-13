@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isStudyShortcutTarget } from '../studyKeys';
 import type { StudyCard } from '../../core/facts';
 import { recallsDefinition } from '../../core/card-text';
-import { answersMatch } from '../../core/normalize';
+import { answersMatch, normalizeAnswer } from '../../core/normalize';
 import { cardContext, EXPLAIN_CARD, type OnAsk } from '../ai/ask';
 import {
   cancelSpeech,
@@ -21,6 +21,8 @@ import MediaImage from './MediaImage';
 
 type Props = {
   cards: readonly StudyCard[];
+  /** How many cards the notes produce when the 200-card cap trimmed the deck; the notice line names the rest. */
+  totalCards?: number | null;
   starred: readonly string[];
   known: readonly string[];
   learning: readonly string[];
@@ -47,7 +49,7 @@ const spoken = spokenText;
  * S stars, Z undoes. A pass goes through every unsorted card; a new pass keeps
  * only the Again/Hard cards in its learning pile.
  */
-export default function Flashcards({ cards, starred, known, learning, onSort, onToggleStar, onRestart, onAsk, order: savedOrder, onOrderChange, focus = null, onClearFocus }: Props) {
+export default function Flashcards({ cards, totalCards, starred, known, learning, onSort, onToggleStar, onRestart, onAsk, order: savedOrder, onOrderChange, focus = null, onClearFocus }: Props) {
   const [termFirst, setTermFirst] = useState(true);
   const [starredOnly, setStarredOnly] = useState(false);
   const [flipped, setFlipped] = useState(false);
@@ -62,7 +64,7 @@ export default function Flashcards({ cards, starred, known, learning, onSort, on
   const [mode, setMode] = useState<'cards' | 'spell'>('cards');
   const [speaking, setSpeaking] = useState(false);
   const [typed, setTyped] = useState('');
-  const [spellResult, setSpellResult] = useState<{ correct: boolean; overridden?: boolean } | null>(null);
+  const [spellResult, setSpellResult] = useState<{ correct: boolean; close?: boolean; overridden?: boolean } | null>(null);
   const spellInputRef = useRef<HTMLInputElement>(null);
   const regionRef = useRef<HTMLElement>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -236,12 +238,25 @@ export default function Flashcards({ cards, starred, known, learning, onSort, on
     else if (showing) speak(showingText, showingLang);
   };
 
-  /** Grade the typed spelling with the same matching every written answer uses. */
+  /**
+   * Grade the typed spelling exactly: case, spacing and punctuation aside
+   * (USA for U.S.A.), but accents and letters count, with no typo allowance,
+   * since spelling is the exercise (docs/SECURITY_MODEL.md). A match that
+   * only differs in punctuation still shows the exact spelling.
+   */
   const checkSpell = (giveUp = false) => {
     if (!card || spellResult) return;
     cancelSpeech();
     setSpeaking(false);
-    setSpellResult({ correct: !giveUp && answersMatch(spoken(spellAnswer), typed) });
+    const expected = spoken(spellAnswer);
+    const exact = answersMatch(expected, typed);
+    const fold = (s: string) =>
+      normalizeAnswer(s)
+        .normalize('NFC')
+        .replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+    const punctuationMatch = fold(expected) !== '' && fold(expected) === fold(typed);
+    const correct = !giveUp && (exact || punctuationMatch);
+    setSpellResult({ correct, close: correct && !exact });
   };
 
   /** Next in Spell records the grade like a flashcard sort, which moves the pass on. */
@@ -267,8 +282,18 @@ export default function Flashcards({ cards, starred, known, learning, onSort, on
     </label>
   );
 
+  const truncationNotice =
+    totalCards !== null && totalCards !== undefined && totalCards > cards.length
+      ? `Showing the first ${cards.length} of ${totalCards} cards. Split the notes into smaller sets to study the rest.`
+      : null;
+
   return (
     <section className="flash" aria-label="Flashcards" ref={regionRef}>
+      {truncationNotice && (
+        <p className="meta" role="status">
+          {truncationNotice}
+        </p>
+      )}
       <div className="page-tools">
         <button
           type="button"
@@ -404,6 +429,12 @@ export default function Flashcards({ cards, starred, known, learning, onSort, on
                     {spellResult.correct ? (
                       <p>
                         <strong>{spellResult.overridden ? 'Marked right.' : 'Correct.'}</strong>
+                        {spellResult.close && (
+                          <>
+                            {' '}
+                            The exact spelling is <strong>{spoken(spellAnswer)}</strong>.
+                          </>
+                        )}
                       </p>
                     ) : (
                       <p>

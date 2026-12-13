@@ -50,6 +50,20 @@ describe('mergeStoredText', () => {
     expect(mergeStoredText(base, current, next)).toBe(next);
   });
 
+  it('unions per-set answers when two tabs save study sessions (#2)', () => {
+    const sess = (answersBySet: Record<string, unknown>, draftMarkdown: string, sourceMarkdown: string) =>
+      JSON.stringify({ version: 1, sourceMarkdown, difficulty: 45, answers: {}, answersBySet, draftMarkdown, grade: null, retryBlankIds: [] });
+    const entry = (value: string) => ({ answers: { b1: value }, blanks: [] });
+    const base = sess({ setA111111: entry('x') }, 'base draft', 'base notes');
+    const current = sess({ setB222222: entry('y') }, 'other tab draft', 'base notes');
+    const next = sess({ setA111111: entry('x2') }, 'base draft', 'my notes');
+    const merged = JSON.parse(mergeStoredText(base, current, next));
+    expect(merged.answersBySet).toEqual({ setB222222: entry('y'), setA111111: entry('x2') });
+    // Fields this write left alone take the other tab's value; its own change wins.
+    expect(merged.draftMarkdown).toBe('other tab draft');
+    expect(merged.sourceMarkdown).toBe('my notes');
+  });
+
   it('keeps the other tab’s nested edit when this tab left the row alone', () => {
     const base = text([{ id: 'a', meta: { n: 1 } }]);
     const current = text([{ id: 'a', meta: { n: 2 } }]);
@@ -219,6 +233,151 @@ describe('clientStorage (#275)', () => {
 });
 
 describe('clientStorage verification (#275, #286)', () => {
+  it('journals a bulk collection write larger than one journal slot and replays it after a crash (#3)', async () => {
+    const KEY = 'blanklearn:quizzes:v1';
+    const row = (id: string, body: string) => ({ id, title: body, folderId: null, questions: [], createdAt: 1, updatedAt: 1 });
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    storage.clientStorage.setItem(KEY, JSON.stringify([row('quizbase1', 'v1')]));
+    await storage.flushClientStorage();
+
+    const big = Array.from({ length: 400 }, (_, i) => row(`quizbig${i}`, 'x'.repeat(4000) + i));
+    const bigText = JSON.stringify(big);
+    expect(bigText.length).toBeGreaterThan(1_000_000);
+    storage.clientStorage.setItem(KEY, bigText);
+
+    // The recovery copy exists synchronously, split so no slot exceeds the cap,
+    // and its parts cover every changed row exactly once.
+    const slots: Array<{ upserts: Array<{ id: string }>; removeIds: string[] }> = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const slotKey = localStorage.key(i);
+      const text = slotKey ? localStorage.getItem(slotKey) : null;
+      if (!slotKey?.startsWith('blanklearn-journal:v1:') || !text?.includes(KEY)) continue;
+      expect(text.length).toBeLessThanOrEqual(1_000_000);
+      slots.push(JSON.parse(text) as { upserts: Array<{ id: string }>; removeIds: string[] });
+    }
+    expect(slots.length).toBeGreaterThan(1);
+    expect(new Set(slots.flatMap((slot) => slot.upserts.map((r) => r.id)))).toEqual(new Set(big.map((r) => r.id)));
+    expect(slots.flatMap((slot) => slot.removeIds)).toEqual(['quizbase1']);
+
+    // The tab "crashes" before the queued commit lands: transactions refuse,
+    // then a fresh module over the same database replays the journal parts.
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (mode === 'readwrite') throw new DOMException('IndexedDB is full', 'QuotaExceededError');
+      return transaction.call(this, storeNames, mode, options);
+    });
+    try {
+      await storage.flushClientStorage();
+    } finally {
+      spy.mockRestore();
+    }
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(JSON.parse(restarted.clientStorage.getItem(KEY)!).map((r: { id: string }) => r.id)).toEqual(big.map((r) => r.id));
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+  }, 30_000);
+
+  it('coalesces queued writes to one key instead of one transaction per keystroke (#4)', async () => {
+    const KEY = 'blanklearn:coalesce:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    storage.clientStorage.setItem(KEY, JSON.stringify([{ id: 'rowone1', text: 'v0' }]));
+    await storage.flushClientStorage();
+
+    const transaction = IDBDatabase.prototype.transaction;
+    let readWriteTransactions = 0;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (mode === 'readwrite') readWriteTransactions += 1;
+      return transaction.call(this, storeNames, mode, options);
+    });
+    try {
+      for (let i = 1; i <= 20; i += 1) storage.clientStorage.setItem(KEY, JSON.stringify([{ id: 'rowone1', text: `v${i}` }]));
+      await storage.flushClientStorage();
+    } finally {
+      spy.mockRestore();
+    }
+    // Superseded writes never start; only the newest commits.
+    expect(readWriteTransactions).toBeLessThanOrEqual(2);
+    expect(JSON.parse((await rawValue(KEY))!)).toEqual([{ id: 'rowone1', text: 'v20' }]);
+    expect(JSON.parse(storage.clientStorage.getItem(KEY)!)).toEqual([{ id: 'rowone1', text: 'v20' }]);
+    storage.clientStorage.removeItem(KEY);
+    await storage.flushClientStorage();
+  }, 30_000);
+
+  it('delete everything stays deleted when the tab closes before the flush (#11)', async () => {
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    storage.clientStorage.setItem(NOTES_KEY, '[{"id":"note0001","body":"keep? no"}]');
+    await storage.flushClientStorage();
+    expect(await rawValue(NOTES_KEY)).not.toBeNull();
+
+    // Another (closed) tab left a pending put journal behind.
+    const otherSlot = 'blanklearn-journal:v1:othertab1:blanklearn%3Anotes%3Av1';
+    localStorage.setItem(
+      otherSlot,
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'put', key: NOTES_KEY, value: '[{"id":"note9999","body":"resurrect"}]', base: null })
+    );
+
+    const { deleteAllData } = await import('../../src/client/backup');
+    deleteAllData(storage.clientStorage);
+
+    // Synchronously after the call: this tab's clear journal exists and the
+    // other tab's pending put is forgotten, not the other way round.
+    const journalOps: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith('blanklearn-journal:v1:')) continue;
+      journalOps.push((JSON.parse(localStorage.getItem(key)!) as { op: string }).op);
+    }
+    expect(journalOps).toContain('clear');
+    expect(localStorage.getItem(otherSlot)).toBeNull();
+
+    // The tab "crashes" before the queued wipe lands; the clear replays.
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (mode === 'readwrite') throw new DOMException('IndexedDB is full', 'QuotaExceededError');
+      return transaction.call(this, storeNames, mode, options);
+    });
+    try {
+      await storage.flushClientStorage();
+    } finally {
+      spy.mockRestore();
+    }
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(restarted.clientStorage.getItem(NOTES_KEY)).toBeNull();
+    expect(await rawValue(NOTES_KEY)).toBeNull();
+  }, 30_000);
+
+  it('journal replay does not overwrite a newer committed row (#10)', async () => {
+    const KEY = 'blanklearn:replay-guard:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const row = (body: string, updatedAt: number) => ({ id: 'replayrow1', title: body, folderId: null, questions: [], createdAt: 1, updatedAt });
+    storage.clientStorage.setItem(KEY, JSON.stringify([row('newer', 2000)]));
+    await storage.flushClientStorage();
+    // A crashed tab's older patch for the same row replays on the next launch.
+    localStorage.setItem(
+      'blanklearn-journal:v1:othertab1:blanklearn%3Areplay-guard%3Av1',
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'patch', key: KEY, upserts: [row('stale', 1000)], removeIds: [], order: ['replayrow1'] })
+    );
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(JSON.parse(restarted.clientStorage.getItem(KEY)!)).toEqual([row('newer', 2000)]);
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+  });
+
+
   it('keeps both tabs’ concurrent collection writes instead of overwriting (#275)', async () => {
     const KEY = 'blanklearn:tabs:v1';
     const row = (id: string) => ({ id, text: id });
@@ -306,4 +465,135 @@ describe('clientStorage verification (#275, #286)', () => {
     expect(restarted.clientStorageVersion(KEY)?.version).toBe(before + 1);
     expect(restarted.clientStorageVersions().map((row) => row.key)).toContain(KEY);
   });
+});
+
+describe('journal replay vs newer committed rows (W3-03)', () => {
+  const timed = (body: string, updatedAt: unknown) => ({ id: 'rowone001', body, updatedAt });
+  const one = (row: unknown) => JSON.stringify([row]);
+
+  it('keeps the newer committed row when a put journal is older, with or without a base', () => {
+    const base = one(timed('v0', 500));
+    const current = one(timed('newer', 2000));
+    const journalPut = one(timed('stale', 1000));
+    expect(JSON.parse(mergeStoredText(base, current, journalPut))[0].body).toBe('newer');
+    expect(JSON.parse(mergeStoredText(null, current, journalPut))[0].body).toBe('newer');
+  });
+
+  it('keeps the journal row when it is newer than the committed row', () => {
+    const base = one(timed('v0', 500));
+    const current = one(timed('older', 1000));
+    const journalPut = one(timed('newest', 2000));
+    expect(JSON.parse(mergeStoredText(base, current, journalPut))[0].body).toBe('newest');
+  });
+
+  it('keeps today’s behaviour on equal, missing or non-numeric updatedAt', () => {
+    const base = one(timed('v0', 500));
+    const current = one(timed('committed', 1000));
+    expect(JSON.parse(mergeStoredText(base, current, one(timed('journal', 1000))))[0].body).toBe('journal');
+    expect(JSON.parse(mergeStoredText(base, current, one({ id: 'rowone001', body: 'journal' })))[0].body).toBe('journal');
+    expect(JSON.parse(mergeStoredText(base, current, one(timed('journal', 'soon'))))[0].body).toBe('journal');
+    // A committed row with no numeric updatedAt never blocks the journal either.
+    expect(JSON.parse(mergeStoredText(base, one({ id: 'rowone001', body: 'committed' }), one(timed('journal', 1000))))[0].body).toBe('journal');
+  });
+
+  it('replay: a patch delete older than the committed row leaves the row standing', async () => {
+    const KEY = 'blanklearn:replaydel2:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const journalTime = Date.now();
+    const newer = { id: 'rowdel0002', title: 'newer', folderId: null, body: 'newer', createdAt: 1, updatedAt: journalTime + 60_000 };
+    storage.clientStorage.setItem(KEY, JSON.stringify([newer]));
+    await storage.flushClientStorage();
+    localStorage.setItem(
+      'blanklearn-journal:v1:othertab1:blanklearn%3Areplaydel2%3Av1',
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: journalTime, op: 'patch', key: KEY, upserts: [], removeIds: ['rowdel0002'], order: [] })
+    );
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(JSON.parse(restarted.clientStorage.getItem(KEY)!)).toEqual([newer]);
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+  }, 30_000);
+
+  it('replay: a patch delete newer than the committed row still deletes it', async () => {
+    const KEY = 'blanklearn:replaydel3:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const older = { id: 'rowdel0003', title: 'older', folderId: null, body: 'older', createdAt: 1, updatedAt: 1000 };
+    storage.clientStorage.setItem(KEY, JSON.stringify([older]));
+    await storage.flushClientStorage();
+    localStorage.setItem(
+      'blanklearn-journal:v1:othertab1:blanklearn%3Areplaydel3%3Av1',
+      JSON.stringify({ v: 1, writer: 'othertab1', seq: 1, time: Date.now(), op: 'patch', key: KEY, upserts: [], removeIds: ['rowdel0003'], order: [] })
+    );
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(JSON.parse(restarted.clientStorage.getItem(KEY)!)).toEqual([]);
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+  }, 30_000);
+});
+
+describe('oversize patch journals keep their deletions (W3-07)', () => {
+  it('journals removeIds of a dropped oversize chunk, and replay lands them', async () => {
+    const KEY = 'blanklearn:oversize-journal:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    const gone1 = { id: 'notegone01', title: 'G1', body: 'v1', folderId: null, createdAt: 1, updatedAt: 1 };
+    const gone2 = { id: 'notegone02', title: 'G2', body: 'v1', folderId: null, createdAt: 1, updatedAt: 1 };
+    storage.clientStorage.setItem(KEY, JSON.stringify([gone1, gone2]));
+    await storage.flushClientStorage();
+
+    const huge = { id: 'notehuge01', title: 'H', body: 'y'.repeat(1_100_000), folderId: null, createdAt: 1, updatedAt: 2 };
+    const small = { id: 'notesmall1', title: 'S', body: 'small', folderId: null, createdAt: 1, updatedAt: 2 };
+    storage.clientStorage.setItem(KEY, JSON.stringify([huge, small]));
+
+    const slots: Array<{ upserts: Array<{ id: string }>; removeIds: string[] }> = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const slotKey = localStorage.key(i);
+      const text = slotKey ? localStorage.getItem(slotKey) : null;
+      if (!slotKey?.startsWith('blanklearn-journal:v1:') || !text?.includes(KEY)) continue;
+      slots.push(JSON.parse(text) as { upserts: Array<{ id: string }>; removeIds: string[] });
+    }
+    // The huge row itself stays unjournaled (out of scope), but both staged
+    // deletions survive in a removes-only chunk.
+    expect(slots.flatMap((s) => s.upserts.map((r) => r.id))).toEqual(['notesmall1']);
+    expect(new Set(slots.flatMap((s) => s.removeIds))).toEqual(new Set(['notegone01', 'notegone02']));
+
+    // Crash before the commit lands; replay applies the small row and the
+    // deletions, and the huge row is absent rather than half-present.
+    const transaction = IDBDatabase.prototype.transaction;
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, storeNames: string | Iterable<string>, mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
+      if (mode === 'readwrite') throw new DOMException('IndexedDB is full', 'QuotaExceededError');
+      return transaction.call(this, storeNames, mode, options);
+    });
+    try {
+      await storage.flushClientStorage();
+    } finally {
+      spy.mockRestore();
+    }
+    vi.resetModules();
+    const restarted = await import('../../src/client/clientStorage');
+    await restarted.initClientStorage();
+    expect(JSON.parse(restarted.clientStorage.getItem(KEY)!)).toEqual([small]);
+    restarted.clientStorage.removeItem(KEY);
+    await restarted.flushClientStorage();
+  }, 30_000);
+
+  it('a queued put followed by a remove leaves the key absent after the flush (#4)', async () => {
+    const KEY = 'blanklearn:put-then-remove:v1';
+    vi.resetModules();
+    const storage = await import('../../src/client/clientStorage');
+    await storage.initClientStorage();
+    storage.clientStorage.setItem(KEY, JSON.stringify([{ id: 'rowone1', text: 'queued' }]));
+    storage.clientStorage.removeItem(KEY);
+    await storage.flushClientStorage();
+    expect(storage.clientStorage.getItem(KEY)).toBeNull();
+    expect(await rawValue(KEY)).toBeNull();
+  }, 30_000);
 });

@@ -18,6 +18,8 @@ import { dueQuizQuestions, type Quiz } from '../quizzes';
 import { activeReviewItems, inactiveReviewCardIds } from '../progress';
 import type { RegisteredTool, ToolContext } from './tools';
 import { isChoiceHref, parseChoices } from './choices';
+import { modeShortfall } from '../games';
+import { IN_APP_HREF, SET_MODE_IDS, type StudyModeId } from '../modes';
 
 const MAX_CARDS_OUT = 200;
 const MAX_NOTES_BYTES = 100 * 1024;
@@ -385,13 +387,14 @@ const createSetFromQuiz: RegisteredTool<{ quizId: string; title?: string; folder
   }
 };
 
-const HREF_PATTERN =
-  /^#\/(?:library|review|dashboard|ask|create|settings(?:\/(?:general|study|data|ai|about))?|folder\/[a-z0-9]{1,40}|note\/[a-z0-9]{1,40}|quiz\/[a-z0-9]{1,40}|deck\/[a-z0-9]{1,40}|set\/[0-9a-z]{1,40}(?:\/(?:blanks|flashcards|learn|test|match|memory|arcade|blocks|recall))?)?$/;
+const HREF_PATTERN = IN_APP_HREF;
+/** Every set-mode address, generated from SET_MODE_IDS so a new mode is named here once. */
+const SET_MODE_ADDRESSES = SET_MODE_IDS.map((mode) => `#/set/<id>/${mode}`).join(', ');
 
 const openScreen: RegisteredTool<{ destination: string }> = {
   name: 'open_screen',
   description:
-    "Open a screen for the learner, or start a study mode on a set: destination is an in-app address such as #/review, #/library, #/set/<id>/learn, #/set/<id>/flashcards, #/note/<id>, #/quiz/<id>, #/deck/<id> or #/folder/<id>. The learner sees the navigation as an action card; in the full-page chat the screen opens when your reply finishes. Never use it silently instead of answering.",
+    `Open a screen for the learner, or start a study mode on a set: destination is an in-app address such as #/review, #/library, #/note/<id>, #/quiz/<id>, #/deck/<id> or #/folder/<id>. #/set/<id> is the set home; its modes are ${SET_MODE_ADDRESSES}. A game mode on a set with too few suitable cards reports the shortfall instead of opening; add cards and retry. The learner sees the navigation as an action card; in the full-page chat the screen opens when your reply finishes. Never use it silently instead of answering.`,
   schema: {
     type: 'object',
     properties: {
@@ -405,7 +408,7 @@ const openScreen: RegisteredTool<{ destination: string }> = {
   handler: async ({ destination }, context) => {
     const href = destination;
     const parts = href.replace(/^#\//, '').split('/').filter(Boolean);
-    const [head, id] = parts;
+    const [head, id, mode] = parts;
     const known =
       head === 'set'
         ? context.sets().some((s) => s.id === id)
@@ -419,6 +422,15 @@ const openScreen: RegisteredTool<{ destination: string }> = {
                 ? (context.decks?.() ?? []).some((d) => d.id === id)
                 : true;
     if (!known) throw new Error(`Nothing saved has the id ${id}. Call list_library or list_sets for ids.`);
+    // A game mode on a set that cannot field it reports the shortfall, so
+    // the model can add cards and retry instead of opening a refusal.
+    if (head === 'set' && mode && (SET_MODE_IDS as readonly string[]).includes(mode)) {
+      const set = context.sets().find((s) => s.id === id);
+      if (set) {
+        const shortfall = modeShortfall(mode as StudyModeId, await context.cards(set, context.progress(id)));
+        if (shortfall) throw new Error(`${shortfall}. Add more cards with add_cards, then open it again.`);
+      }
+    }
     if (!context.openRoute) throw new Error('Opening screens is not available here. Give the learner the link instead.');
     if (!context.openRoute(href)) throw new Error('That screen could not be opened. Give the learner the link instead.');
     return { href };

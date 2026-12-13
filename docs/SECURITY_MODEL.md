@@ -12,11 +12,16 @@ saved library. A learner who peeks should have to go looking.
 | Test: choice, true/false, matching | prompt and options, unlabelled and seeded-shuffled | server only; the paper never says which option is right |
 | Learn | one round of questions (prompt, and options for choice) | server only; `/api/learn/answer` checks each answer |
 | Flashcards | both sides of every card (`/api/cards`) | none: self-graded |
-| Read aloud, Spell | the same card sides already shown; the browser's own speechSynthesis voices the learner's own card text in the tab | none: the typed spelling is checked in the browser for an exact spelling (case, spacing and punctuation aside; no typo allowance, since spelling is the exercise) and self-graded like a flashcard sort; BlankLearn sends no audio or text anywhere (what a browser voice itself does is the browser's own setting) |
+| Read aloud, Spell | the same card sides already shown; the browser's own speechSynthesis voices the learner's own card text in the tab | none: the typed spelling is checked in the browser for an exact spelling (case, spacing and punctuation aside; no typo allowance and accents count, since spelling is the exercise) and self-graded like a flashcard sort; BlankLearn sends no audio or text anywhere (what a browser voice itself does is the browser's own setting) |
 | Match | term/definition pairs from `/api/cards` | client, by design: instant feedback is the game |
 | Memory | term/definition pairs from `/api/cards` | client, by design, like Match: tiles start face down and only the tiles being flipped are shown; no answer key is stored |
+| Bond Lab | term/definition pairs from `/api/cards` | client, by design, like Match: both pieces of a pair are shown on the bench and joined; a miss is recorded to spaced review at most once per card per round, and no answer key is stored |
+| Helix | term/definition pairs from `/api/cards` | client, by design, like Match: the definition is shown and the term is typed and graded in the browser; a miss is recorded to spaced review once per card per round, and a correctly typed term (first try or repaired) is recorded as recalled; no answer key is stored |
 | Arcade, Blocks | term/definition pairs from `/api/cards` | client, by design, like Match: the term is shown and its definition side is picked; a miss (wrong pick or, in Arcade, a timeout) is recorded to spaced review, and no answer key is stored |
+| True or false | term/definition pairs from `/api/cards` | client, by design, like Match: each claim shows a term with its own or another card's definition, unlabelled, until judged; a wrong judgement or a timeout is recorded to spaced review, and no answer key is stored |
+| Crossword | term/definition pairs from `/api/cards` | client, by design, like Match: definitions are clues (with the answer, including its plural and possessive forms, masked wherever it appears in its own clue) and terms are typed into the grid and checked in the browser; no answer key is stored |
 | Recall | term/definition pairs from `/api/cards` | none for the default check: the write-up is compared with the terms in the browser (`src/core/recall.ts`) and never sent to BlankLearn's server; only the score, missed card ids and whether the check was local or AI-assisted are saved. An optional AI check sends the write-up, the recalled section's notes and its cards only to the learner's own provider, after an explicit click |
+| Assemble | term/definition pairs from `/api/cards` | client, by design, like Match: the definition is shown and broken into shuffled piece tiles (with decoys from other cards) for the learner to snap back into order; the answer rail is never labelled with the whole term, and no answer key is stored |
 
 Rules that hold for every mode:
 
@@ -445,6 +450,16 @@ tombstones) in a separate meta row, for the future sync (#290); it is not part o
 Settings → "your data" downloads all of it as one JSON backup
 (`blanklearn-backup-v1`). Restoring accepts only known BlankLearn keys,
 replaces this browser's data after a confirm (forgetting AI keys first), and puts the old data back if
-storage refuses the write. AI keys are never in the library store, so they are never in a
+storage refuses the write. Collection entries are validated row by row before anything is
+stored: an unreadable entry is left out and named, and one with unreadable rows keeps only
+the readable ones (kept as their original JSON, so newer fields on good rows survive) —
+both need the same confirm, so a damaged backup element never silently
+empties the library. The session, the AI chats and Create histories, per-set progress and
+image payloads are validated the same way: an entry that does not parse, or that its parser
+rejects entirely, is left out and named, while a readable one restores as written. A quiz
+or presentation that loses a question or a slide while parsing is also named before the
+confirm. If storage refuses the restore, the dialog says the saved AI keys were
+forgotten (they are erased before storing, so a restored connection cannot inherit one).
+AI keys are never in the library store, so they are never in a
 backup.
 

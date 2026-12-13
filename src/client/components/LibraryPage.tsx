@@ -13,6 +13,7 @@ import {
   colorFolder,
   createFolder,
   createFolderPath,
+  effectiveParentOf,
   folderOptions,
   folderPath,
   folderStore,
@@ -432,10 +433,15 @@ export default function LibraryPage(props: LibraryPageProps) {
   };
 
   const deleteDeck = (deck: Deck) => {
+    const media = mediaAssetsForMarkdown([JSON.stringify(deck)]);
     deckStore.remove(deck.id);
+    sweepOrphanMediaSoon(mediaIdsIn([JSON.stringify(deck)]));
     showToast({
       text: `Deleted ${deck.title}.`,
-      undo: () => deckStore.put(deck),
+      undo: () => {
+        restoreMediaAssets(media);
+        deckStore.put(deck);
+      },
       group: { key: 'delete-decks', count: 1, label: (n) => `Deleted ${n} presentations.` }
     });
     focusHeadingIfStranded();
@@ -443,8 +449,13 @@ export default function LibraryPage(props: LibraryPageProps) {
 
   /** Deleting a folder moves everything in it to its parent; Undo puts it all back. */
   const deleteFolder = (folder: Folder) => {
-    const parent = inFolder(folder.parentId);
-    const subs = folders.filter((f) => f.parentId === folder.id);
+    // Effective parents (W3-10): the spill target and the sub-folder set come
+    // from the repaired tree, so deleting a cycle member spills to the top
+    // level and can never leave a folder parented to itself.
+    const parent = effectiveParentOf(folders, folder.id);
+    // Raw children too: a cycle member that named this folder as its parent
+    // shows at the top level, and must not keep pointing at a deleted folder.
+    const subs = folders.filter((f) => f.id !== folder.id && (f.parentId === folder.id || effectiveParentOf(folders, f.id) === folder.id));
     const childSets = sets.filter((s) => inFolder(s.folderId) === folder.id);
     const childNotes = notes.filter((n) => inFolder(n.folderId) === folder.id);
     const childQuizzes = quizzes.filter((q) => inFolder(q.folderId) === folder.id);
