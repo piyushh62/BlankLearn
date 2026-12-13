@@ -475,6 +475,14 @@ describe('blocks game', () => {
 
 describe('study mode wiring', () => {
   it('an arcade miss reaches the same review outcome path as other modes, and the round is recorded', async () => {
+    // Skip the 800ms feedback pause between questions (4 pauses here); the
+    // pause length is not what this test checks. Other timers stay real.
+    const realSetTimeout = globalThis.setTimeout;
+    vi.stubGlobal(
+      'setTimeout',
+      ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+        realSetTimeout(fn, ms === 800 ? 0 : ms, ...args)) as typeof setTimeout
+    );
     const cards = makeCards(4);
     const store = { current: progressFrom({}) };
     function Harness() {
