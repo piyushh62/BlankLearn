@@ -1,0 +1,235 @@
+import { expect, test } from '@playwright/test';
+import { expectNoHorizontalScroll } from './helpers';
+import { BIG_SET_ID, DECK_ID, NOTE_ID, QUIZ_ID, seedGamesLibrary, stubAudio } from './games-helpers';
+
+test.use({ launchOptions: { args: ['--mute-audio'] } });
+
+const SIDEBAR: Array<[string, RegExp]> = [
+  ['Home', /#\/$/],
+  ['Ask AI', /#\/ask$/],
+  ['Review', /#\/review$/],
+  ['Study', /#\/study$/],
+  ['Games', /#\/games$/],
+  ['Progress', /#\/dashboard$/],
+  ['Library', /#\/library$/],
+  ['Notes', /#\/notes$/],
+  ['Flashcards', /#\/sets$/],
+  ['Quizzes', /#\/quizzes$/],
+  ['Presentations', /#\/presentations$/],
+  ['Settings', /#\/settings$/]
+];
+
+test('every sidebar item goes to its place and shows active', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/');
+  for (const [label, url] of SIDEBAR) {
+    // Library carries a count ("Library 10"), so match the label at the start.
+    const scope = label === 'Settings' ? page : page.getByRole('navigation', { name: 'Main' });
+    const item = scope.getByRole('button', { name: new RegExp(`^${label}( \\d+)?$`) }).first();
+    await item.click();
+    await expect(page, label).toHaveURL(url);
+    await expect(item, `${label} active`).toHaveAttribute('aria-current', 'page');
+  }
+});
+
+test('the Studying list in the sidebar returns to the open set', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto(`/#/set/${BIG_SET_ID}/match`);
+  const rail = page.getByRole('navigation', { name: 'Main' });
+  await rail.getByRole('button', { name: /Botany cards/ }).click();
+  await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}$`));
+});
+
+test('theme toggle, collapse and expand the rail, and the focus timer', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/');
+  await expect(page.getByRole('group', { name: 'Focus timer' })).toContainText(/Focus 25m/);
+  const theme = page.getByRole('button', { name: /theme/ });
+  const before = await theme.getAttribute('aria-label');
+  await theme.click();
+  await expect(theme).toHaveAttribute('aria-label', before?.includes('dark') ? 'Switch to light theme' : 'Switch to dark theme');
+
+  await page.getByRole('button', { name: 'Close sidebar' }).click();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+});
+
+test('command palette: Go-to entries, Play entries and the typed set mode', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/');
+  await page.keyboard.press('Control+K');
+  const box = page.getByRole('combobox', { name: 'Go to a screen, set or action' });
+  await expect(box).toBeVisible();
+  await box.fill('Games');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/games$/);
+
+  await page.getByRole('button', { name: 'Go to…' }).click();
+  await box.fill('Play Memory');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/memory$`));
+
+  await page.keyboard.press('Control+K');
+  await box.fill('Botany cards crossword');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/crossword$`));
+
+  // Escape hands focus back to whatever opened the palette.
+  await page.getByRole('button', { name: 'Go to…' }).click();
+  await box.fill('Progress');
+  await page.keyboard.press('Escape');
+  await expect(box).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Go to…' })).toBeFocused();
+});
+
+test('command palette: "Study with" entries open study modes', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/');
+  await page.keyboard.press('Control+K');
+  const box = page.getByRole('combobox', { name: 'Go to a screen, set or action' });
+  await box.fill('Botany cards · flashcards');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/flashcards$`));
+});
+
+test('browser back and forward walk the visited pages', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/library');
+  await page.goto('/#/study');
+  await page.goto('/#/games');
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/study$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/library$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/study$/);
+});
+
+test('deep links survive a reload on every main route and page titles update', async ({ page }) => {
+  await seedGamesLibrary(page);
+  const routes: Array<[string, string]> = [
+    ['#/library', 'Library · BlankLearn'],
+    ['#/study', 'Study · BlankLearn'],
+    ['#/games', 'Games · BlankLearn'],
+    ['#/notes', 'Notes · BlankLearn'],
+    ['#/sets', 'Flashcards · BlankLearn'],
+    ['#/quizzes', 'Quizzes · BlankLearn'],
+    ['#/presentations', 'Presentations · BlankLearn'],
+    ['#/dashboard', 'Progress · BlankLearn'],
+    ['#/ask', 'Ask AI · BlankLearn'],
+    [`#/set/${BIG_SET_ID}`, 'Botany cards · BlankLearn'],
+    [`#/set/${BIG_SET_ID}/match`, 'Match · Botany cards · BlankLearn'],
+    [`#/note/${NOTE_ID}`, 'Botany note · BlankLearn'],
+    [`#/quiz/${QUIZ_ID}`, 'Botany quiz · BlankLearn'],
+    [`#/deck/${DECK_ID}`, 'Plant parts · BlankLearn']
+  ];
+  for (const [route, title] of routes) {
+    await page.goto(`/${route}`);
+    await page.reload();
+    await expect(page, route).toHaveTitle(title);
+    await expect(page.locator('#root > *').first()).toBeVisible();
+  }
+});
+
+test('the Progress tab title matches the Progress screen name', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/dashboard');
+  await expect(page).toHaveTitle('Progress · BlankLearn');
+});
+
+test('Library rows open each mode from the Study menu', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/library');
+  await page.getByRole('button', { name: /Botany cards/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}$`));
+  await page.goto('/#/library');
+  await page.getByRole('button', { name: 'Study Botany cards', exact: true }).click();
+  await expect(page.getByRole('menu', { name: 'Study Botany cards', exact: true })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Memory' }).click();
+  await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/memory$`));
+});
+
+test('accessibility smoke: one page title, landmarks and named focus after Tab', async ({ page }) => {
+  await seedGamesLibrary(page);
+  const routes = ['#/', '#/library', '#/study', '#/games', '#/notes', '#/sets', '#/quizzes', '#/presentations', `#/set/${BIG_SET_ID}`, `#/note/${NOTE_ID}`, `#/quiz/${QUIZ_ID}`, `#/deck/${DECK_ID}`];
+  // Item pages carry their title in an editable input; every other page has one .page-title heading.
+  const titleInput: Record<string, string> = {
+    [`#/note/${NOTE_ID}`]: '#note-title-input',
+    [`#/quiz/${QUIZ_ID}`]: '#quiz-title',
+    [`#/deck/${DECK_ID}`]: '#deck-title'
+  };
+  for (const route of routes) {
+    await page.goto(`/${route}`);
+    const selector = titleInput[route] ?? '.page-title';
+    await expect(page.locator(selector), `${route} one page title`).toHaveCount(1);
+    await expect(page.getByRole('navigation', { name: 'Main' }), `${route} nav landmark`).toBeVisible();
+    await expect(page.getByRole('main'), `${route} main landmark`).toBeVisible();
+  }
+  await page.goto('/#/games');
+  await page.keyboard.press('Tab');
+  const focused = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    if (!el || el === document.body) return { named: false, visible: false };
+    const style = getComputedStyle(el);
+    const named = Boolean(el.getAttribute('aria-label')?.trim() || el.textContent?.trim() || (el as HTMLInputElement).placeholder);
+    const visible = style.outlineStyle !== 'none' || style.boxShadow !== 'none';
+    return { named, visible };
+  });
+  expect(focused.named).toBe(true);
+  expect(focused.visible).toBe(true);
+});
+
+test.describe('phone chrome', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('the bottom bar and More sheet navigate', async ({ page }) => {
+    await seedGamesLibrary(page);
+    await page.goto('/#/');
+    const bar = page.getByRole('navigation', { name: 'Main' });
+    await expect(bar.getByRole('button', { name: 'Games', exact: true })).toBeVisible();
+    await bar.getByRole('button', { name: 'Games', exact: true }).click();
+    await expect(page).toHaveURL(/#\/games$/);
+    await bar.getByRole('button', { name: 'Study', exact: true }).click();
+    await expect(page).toHaveURL(/#\/study$/);
+    await bar.getByRole('button', { name: 'Library', exact: true }).click();
+    await expect(page).toHaveURL(/#\/library$/);
+    await bar.getByRole('button', { name: 'Ask AI', exact: true }).click();
+    await expect(page).toHaveURL(/#\/ask$/);
+    await bar.getByRole('button', { name: 'More', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'More' });
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole('button', { name: 'Presentations', exact: true }).click();
+    await expect(page).toHaveURL(/#\/presentations$/);
+  });
+
+  test('Memory is playable by tap at phone width', async ({ page }) => {
+    await seedGamesLibrary(page);
+    await page.goto(`/#/set/${BIG_SET_ID}/memory`);
+    await page.getByRole('button', { name: 'Start game' }).click();
+    const tiles = page.locator('.memory-tile');
+    const ids = await tiles.evaluateAll((els) => els.map((el) => el.getAttribute('data-card-id')));
+    const mate = ids.findIndex((id, i) => i > 0 && id === ids[0]);
+    for (const i of [0, mate]) {
+      await tiles.nth(i).scrollIntoViewIfNeeded();
+      const box = await tiles.nth(i).boundingBox();
+      if (!box) throw new Error('tile has no box');
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    await expect(page.locator('.memory-tile.is-matched')).toHaveCount(2);
+  });
+
+  test('no page scrolls sideways at phone width', async ({ page }) => {
+    await seedGamesLibrary(page);
+    for (const route of ['#/', '#/library', '#/study', '#/games', '#/notes', '#/sets', '#/quizzes', '#/presentations', `#/set/${BIG_SET_ID}`, `#/note/${NOTE_ID}`, `#/quiz/${QUIZ_ID}`, `#/deck/${DECK_ID}`]) {
+      await page.goto(`/${route}`);
+      await expectNoHorizontalScroll(page, route);
+    }
+  });
+});
+
+test('stubAudio keeps a fresh page silent-ready', async ({ page }) => {
+  await stubAudio(page);
+  await page.goto('/#/');
+  await expect(page.locator('#root')).toBeVisible();
+});
