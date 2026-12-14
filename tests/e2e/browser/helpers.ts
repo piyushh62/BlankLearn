@@ -119,8 +119,17 @@ export async function connectMock(page: Page, model: string): Promise<void> {
   await page.getByRole('button', { name: `Make ${model} the default` }).click();
 }
 
-/** Fail unless the page itself cannot scroll sideways (1px of rounding is allowed). */
+/**
+ * Fail unless the page itself cannot scroll sideways (1px of rounding is allowed).
+ * Right after a viewport resize, CSS switches layout a frame before the React
+ * media-query state does, so give the layout up to 2s to settle; overflow that
+ * stays still fails, naming the elements that stick out.
+ */
 export async function expectNoHorizontalScroll(page: Page, label: string): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { timeout: 2_000 })
+    .toBeLessThanOrEqual(1)
+    .catch(() => undefined);
   const overflow = await page.evaluate(() => {
     const root = document.documentElement;
     const offenders = [...document.querySelectorAll<HTMLElement>('body *')]
