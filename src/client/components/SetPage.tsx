@@ -12,6 +12,7 @@ import BlankLevel from './BlankLevel';
 import ChunkBoundary from './ChunkBoundary';
 import FolderPicker from './FolderPicker';
 import { formatTenths } from '../modes';
+import { modeShortfall } from '../games';
 import ProgressRing from './ProgressRing';
 import ScorePanel from './ScorePanel';
 import { MODE_COLOR, ModeGrid, SetCardList, StudyMode, type Mode, type StudySetState } from './StudySet';
@@ -240,6 +241,7 @@ export default function SetPage(props: SetPageProps) {
                   onReview={openReview}
                   exam={openExam}
                   onExamChange={openSaved ? changeOpenExam : undefined}
+                  shortfallOf={modeShortfall}
                 />
                 <SetCardList
                   key={study.setId}

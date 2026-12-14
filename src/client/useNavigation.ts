@@ -8,7 +8,6 @@ import { createFolder, type Folder } from './folders';
 import { createNote, noteMarkdown, noteStore, noteTitle, type Note } from './notes';
 import { createBlankQuiz, type Quiz } from './quizzes';
 import { createBlankDeck, deckStore, type Deck } from './decks';
-import { deckToCards, findSetForCards, quizToCards } from './studyNav';
 import { clearProgress } from './studyStore';
 import { canonicalSetId, type RecentQuiz } from './recent';
 import { currentRoute, routeHash, SETTINGS_LABELS, SETTINGS_SECTIONS, type Route, type SettingsSection } from './route';
@@ -224,6 +223,8 @@ export function useNavigation(deps: UseNavigationDeps) {
    * otherwise make it on this first tap, then open the mode.
    */
   const openQuizInMode = async (quiz: Quiz, target: Mode) => {
+    // Loaded on the first tap: the card conversion stays out of the first download.
+    const { findSetForCards, quizToCards } = await import('./studyNav');
     const cards = quizToCards(quiz);
     if (!cards.length) {
       showToast({ text: 'That quiz has no questions a flashcard set can be made from.' });
@@ -242,6 +243,7 @@ export function useNavigation(deps: UseNavigationDeps) {
    * for its slide text. False when the slides hold nothing to study yet.
    */
   const openDeckInMode = async (deck: Deck, target: Mode): Promise<boolean> => {
+    const { deckToCards, findSetForCards } = await import('./studyNav');
     const cards = deckToCards(deck);
     if (!cards.length) {
       showToast({ text: 'These slides have no titled text to study yet. Add a slide title and some points first.' });

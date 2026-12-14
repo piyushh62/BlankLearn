@@ -10,6 +10,7 @@ import type { Quiz } from '../quizzes';
 import type { RecentQuiz } from '../recent';
 import { quizToCards } from '../studyNav';
 import NavIcon from './NavIcon';
+import ModeChips from './ModeChips';
 import '../styles/study.css';
 
 /**
@@ -124,32 +125,12 @@ type ChipsProps = {
   label?: string;
 };
 
-/** One compact row of mode chips: every mode, in view, never hidden. */
+/** The mode chips for one item: each chip disabled, with the reason, until the item can run that mode. */
 export function StudyChips({ cards, modes, onOpen, cardsUnknown, scroll, label = 'Study' }: ChipsProps) {
-  const list = MODES.filter((mode) => !modes || modes.includes(mode.id));
-  return (
-    <div className={`study-chips${scroll ? ' is-scroll' : ''}`} role="group" aria-label={label}>
-      {list.map((mode) => {
-        const shortfall = cardsUnknown ? null : cards === null ? 'Loading cards…' : modeShortfall(mode.id, cards);
-        const disabled = shortfall !== null;
-        return (
-          <button
-            key={mode.id}
-            type="button"
-            className={`study-chip ${MODE_COLOR[mode.id]}`}
-            disabled={disabled}
-            title={shortfall ?? undefined}
-            aria-label={shortfall ? `${mode.label}: ${shortfall}` : mode.label}
-            onClick={() => onOpen(mode.id)}
-          >
-            <NavIcon name={mode.id} />
-            <span>{mode.label}</span>
-            {shortfall && <span className="sr-only"> — {shortfall}</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
+  const shortfallOf = cardsUnknown
+    ? undefined
+    : (mode: StudyModeId) => (cards === null ? 'Loading cards…' : modeShortfall(mode, cards));
+  return <ModeChips modes={modes} onOpen={onOpen} shortfallOf={shortfallOf} scroll={scroll} label={label} />;
 }
 
 type CardsProps = {

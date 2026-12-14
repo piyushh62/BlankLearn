@@ -5,7 +5,7 @@ import { quizStore, type Quiz } from '../quizzes';
 import { deckStore, type Deck } from '../decks';
 import { GAME_MODE_IDS, STUDY_MODE_IDS, type StudyModeId } from '../modes';
 import { MODE_COLOR } from './StudySet';
-import { StudyChips } from './StudyStrip';
+import ModeChips from './ModeChips';
 import type { RecentQuiz } from '../recent';
 import type { IconName } from './NavIcon';
 import NavIcon from './NavIcon';
@@ -264,9 +264,9 @@ export default function Home(props: Props) {
                   {top.meta} · {when(top.at)}
                 </p>
                 <p className="home-continue-label">Study</p>
-                <StudyChips cards={[]} cardsUnknown scroll modes={STUDY_MODE_IDS} label={`Study ${top.title}`} onOpen={openMode} />
+                <ModeChips scroll modes={STUDY_MODE_IDS} label={`Study ${top.title}`} onOpen={openMode} />
                 <p className="home-continue-label">Play</p>
-                <StudyChips cards={[]} cardsUnknown scroll modes={GAME_MODE_IDS} label={`Play ${top.title}`} onOpen={openMode} />
+                <ModeChips scroll modes={GAME_MODE_IDS} label={`Play ${top.title}`} onOpen={openMode} />
               </section>
               {(props.onGoStudy || props.onGoGames) && (
                 <nav className="home-ways" aria-label="Ways to study">

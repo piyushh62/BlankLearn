@@ -15,7 +15,7 @@ import ProgressPanel from './ProgressPanel';
 import type { OnAsk } from '../ai/ask';
 import type { AiSettings } from '../ai/connections';
 import { formatTenths, isScoredGame, type ScoredGameId, type StudyModeId } from '../modes';
-import { modeShortfall } from '../games';
+import type { ModeCard } from '../games';
 
 // The three original modes are screens of their own too; lazily loaded
 // like Recall so a first visit to Home does not download every mode.
@@ -389,10 +389,16 @@ type HomeProps = {
   onReview?: () => void;
   exam?: ExamSettings & { inheritedFrom?: string };
   onExamChange?: (change: { examDate?: string | null; examCapacity?: number | null }) => void;
+  /**
+   * Why the cards cannot run a mode yet (games.ts modeShortfall), null when
+   * they can. Passed in by the set page rather than imported here: this file
+   * loads with the first screen, and the game rules behind it should not.
+   */
+  shortfallOf?: (mode: StudyModeId, cards: readonly ModeCard[]) => string | null;
 };
 
 /** The set home: one button per study mode, then progress. The card list follows (SetCardList). */
-export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange }: HomeProps) {
+export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange, shortfallOf }: HomeProps) {
   const { cards, cardsError, progress, totalCards } = study;
   const noCards = cards !== null && (cardsError !== null || cards.length === 0);
   const truncationNotice = cards ? cardsTruncationNotice(cards.length, totalCards) : null;
@@ -411,7 +417,7 @@ export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange }
           <nav className="mode-grid" aria-label={group.label}>
             {group.modes.map((m) => {
               const stat = m.id === 'blanks' || cards ? modeStat(m.id, study, blanks) : null;
-              const shortfall = cards ? modeShortfall(m.id, cards) : null;
+              const shortfall = cards && shortfallOf ? shortfallOf(m.id, cards) : null;
               return (
                 <button
                   key={m.id}
