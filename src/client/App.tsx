@@ -47,7 +47,6 @@ const CommandPalette = lazy(loadPalette);
 /** The set screen also stays out of the first download and is fetched soon after start, so the first set opens at once. */
 const loadSetPage = () => import('./components/SetPage');
 const SetPage = lazy(loadSetPage);
-const Create = lazy(() => import('./components/Create'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const LibraryPage = lazy(() => import('./components/LibraryPage'));
 const NotePage = lazy(() => import('./components/NotePage'));
@@ -56,6 +55,9 @@ const DeckPage = lazy(() => import('./components/DeckPage'));
 const SharedPage = lazy(() => import('./components/SharedPage'));
 const Review = lazy(() => import('./components/Review'));
 const Settings = lazy(() => import('./components/Settings'));
+const StudyHub = lazy(() => import('./components/StudyHub'));
+const GamesPage = lazy(() => import('./components/GamesPage'));
+const ContentHome = lazy(() => import('./components/ContentHome'));
 
 export default function App() {
   const [initialRoute] = useState<Route>(currentRoute);
@@ -114,6 +116,17 @@ export default function App() {
 
   const [askOpen, setAskOpen] = useState(false);
   const [askRequest, setAskRequest] = useState<AskRequest | null>(null);
+  /** A reply is streaming in Ask AI. Kept mounted across navigation while true, so opening a saved item never stops the reply. */
+  const [askRunning, setAskRunning] = useState(false);
+  /** Explicit close (the dock's close button, Esc, or the shortcut): also stops a running reply, as before. */
+  const closeAsk = () => {
+    setAskOpen(false);
+    setAskRunning(false);
+  };
+  const toggleAsk = () => {
+    if (askOpen || askRunning) closeAsk();
+    else setAskOpen(true);
+  };
 
   const folders = folderStore.useAll();
   const notes = noteStore.useAll();
@@ -178,11 +191,11 @@ export default function App() {
     const initialSetId = initialOpen.setId;
   const quizTitle = generationInput ? titleFromMarkdown(generationInput.sourceMarkdown) : 'Current set';
   const modeLabel = labelForMode(mode);
-  const { view, setView, itemId, settingsSection, createFrom, reviewReturn, goTo, openRoute, openSettings, openCreate, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, saveMade, openReview, closeReview, openMode, replaceRoute, buildCommands } = useNavigation({ recent, recentRef, folders, notes, quizzes, mode, setMode, setEditingBlanks, openSetId, pickUpHidden, setPickUpHidden, startQuiz, moveSets, updateRecent, saveCards, showToast, setImportOpen, setAskOpen, setNotice, invalidateInFlight, setBusy, studyRef, initialRoute, initialSetId, initialHasExercise: Boolean(initialOpen.session?.exercise), paletteOpen, askOpen, totalDue, quizTitle, modeLabel, theme, toggleTheme, appearance, setAppearance });
+  const { view, setView, itemId, settingsSection, reviewReturn, goTo, openRoute, openSettings, openSet, openFolder, newNote, newDeck, startEditingDeckId, newQuiz, startEditingQuizId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, openReview, closeReview, openMode, replaceRoute, buildCommands } = useNavigation({ recent, recentRef, folders, notes, quizzes, mode, setMode, setEditingBlanks, openSetId, pickUpHidden, setPickUpHidden, startQuiz, moveSets, updateRecent, saveCards, showToast, setImportOpen, setAskOpen, setNotice, invalidateInFlight, setBusy, studyRef, initialRoute, initialSetId, initialHasExercise: Boolean(initialOpen.session?.exercise), paletteOpen, askOpen, totalDue, quizTitle, modeLabel, theme, toggleTheme, appearance, setAppearance });
   const reviewOpen = view === 'review';
   const hasExercise = Boolean(exercise);
   const showSet = view === 'set' && hasExercise;
-  const { askAi, hasAi, assistantProps, addCardsAndStudy } = useAskAi({ settings, updateSettings, recent, recentRef, showSet, openSetId, openSettings, openCreate, saveSet, saveCards, moveSets, addCardsToSet, deleteSets, goTo, openRoute, showToast, setAskOpen, setAskRequest, askRequest, setPaletteOpen, updateRecent, studyRef });
+  const { askAi, hasAi, assistantProps, addCardsAndStudy } = useAskAi({ settings, updateSettings, recent, recentRef, showSet, openSetId, openSettings, saveSet, saveCards, moveSets, addCardsToSet, deleteSets, goTo, openRoute, showToast, setAskOpen, toggleAsk, setAskRequest, askRequest, setPaletteOpen, updateRecent, studyRef });
 
   sessionRef.current = sessionApi;
   navRef.current = { openRoute, setView };
@@ -252,8 +265,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
   const reviewExitLabel =
     reviewReturn === 'set' && openSetId
       ? `Back to ${quizTitle}`
-      : reviewReturn === 'create' || reviewReturn === 'ask'
-        ? `Back to ${reviewReturn === 'ask' ? 'Ask AI' : 'Make with AI'}`
+      : reviewReturn === 'ask'
+        ? 'Back to Ask AI'
         : `Back to ${reviewReturn === 'set' ? 'home' : reviewReturn}`;
   // Only the first screen's summary line needs this, so skip the storage reads elsewhere.
   const activity =
@@ -277,9 +290,9 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
       >
         Skip to content
       </a>
-      <div className={`stage${railOpen ? '' : ' is-rail-closed'}${iconRail ? ' is-icon-rail' : ''}${askOpen && view !== 'ask' ? ' has-dock' : ''}`}>
+      <div className={`stage${railOpen ? '' : ' is-rail-closed'}${iconRail ? ' is-icon-rail' : ''}${(askOpen || askRunning) && view !== 'ask' ? ' has-dock' : ''}`}>
         {/* ── Rail: brand and navigation only ─────────────────────────── */}
-        <Sidebar railOpen={railOpen} setRailOpen={setRailOpen} closeRailButtonRef={closeRailButton} view={view} homeActive={homeActive} iconRail={iconRail} phoneBar={phoneBar} folders={folders} itemId={itemId} recent={recent} totalDue={totalDue} reviewOpen={reviewOpen} generationInput={generationInput} quizTitle={quizTitle} showSet={showSet} blanksLength={blanks.length} answeredCount={answeredCount} apiOnline={apiOnline} theme={theme} toggleTheme={toggleTheme} newNote={newNote} newDeck={newDeck} newSet={newSet} openCreate={openCreate} newFolder={newFolder} notes={notes} quizzes={quizzes} openSettings={openSettings} setPaletteOpen={setPaletteOpen} goTo={goTo} openReview={openReview} openFolder={openFolder} openMode={openMode} />
+        <Sidebar railOpen={railOpen} setRailOpen={setRailOpen} closeRailButtonRef={closeRailButton} view={view} homeActive={homeActive} iconRail={iconRail} phoneBar={phoneBar} folders={folders} itemId={itemId} recent={recent} totalDue={totalDue} reviewOpen={reviewOpen} generationInput={generationInput} quizTitle={quizTitle} showSet={showSet} blanksLength={blanks.length} answeredCount={answeredCount} apiOnline={apiOnline} theme={theme} toggleTheme={toggleTheme} newNote={newNote} newDeck={newDeck} newQuiz={newQuiz} newSet={newSet} newFolder={newFolder} notes={notes} quizzes={quizzes} openSettings={openSettings} setPaletteOpen={setPaletteOpen} goTo={goTo} openReview={openReview} openFolder={openFolder} openMode={openMode} />
 
         {/* ── Main: one centred column ─────────────────────────────────── */}
         <main className={view === 'ask' ? 'main is-chat' : 'main'} id="document-panel" tabIndex={-1}>
@@ -335,10 +348,14 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onOpenNote={(id) => goTo('note', id)}
                 onOpenQuiz={(id) => goTo('quiz', id)}
                 onOpenDeck={(id) => goTo('deck', id)}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
                 onNewNote={(folderId) => newNote(folderId)}
                 onNewDeck={(folderId) => newDeck(folderId)}
+                onNewQuiz={(folderId) => newQuiz(folderId)}
                 onNewSet={newSet}
-                onMakeWithAi={(folderId) => openCreate({ folderId })}
+                onAskAi={(folderId) => askAi('', null, undefined, { make: true, folderId: folderId ?? undefined })}
                 onReview={openReview}
                 onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
                 onMoveSets={moveSets}
@@ -351,6 +368,64 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 importOpen={importOpen}
                 onImportOpen={setImportOpen}
                 showToast={showToast}
+              />
+            )}
+
+            {view === 'study' && (
+              <StudyHub
+                sets={recent}
+                openSetId={openSetId}
+                day={day}
+                totalDue={totalDue}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onGoReview={openReview}
+                onGoGames={() => goTo('games')}
+                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
+                onGoAsk={() => goTo('ask')}
+                onGoHome={() => goTo('home')}
+              />
+            )}
+
+            {view === 'games' && (
+              <GamesPage
+                sets={recent}
+                openSetId={openSetId}
+                day={day}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onGoStudy={() => goTo('study')}
+                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
+                onGoHome={() => goTo('home')}
+                onGoAsk={() => goTo('ask')}
+              />
+            )}
+
+            {(view === 'notes' || view === 'sets' || view === 'quizzes' || view === 'presentations') && (
+              <ContentHome
+                kind={view === 'notes' ? 'note' : view === 'sets' ? 'set' : view === 'quizzes' ? 'quiz' : 'deck'}
+                sets={recent}
+                day={day}
+                onOpenNote={(id) => goTo('note', id)}
+                onOpenSet={openSet}
+                onOpenQuiz={(id) => goTo('quiz', id)}
+                onOpenDeck={(id) => goTo('deck', id)}
+                onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onNewNote={() => newNote()}
+                onNewSet={newSet}
+                onImport={() => {
+                  goTo('library');
+                  setImportOpen(true);
+                }}
+                onNewDeck={() => newDeck()}
+                onNewQuiz={() => newQuiz()}
+                onGoAsk={() => goTo('ask')}
+                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
               />
             )}
 
@@ -405,25 +480,6 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
               />
             )}
 
-            {view === 'create' && (
-              <Create
-                key={`${createFrom.setId ?? ''}/${createFrom.noteId ?? ''}/${createFrom.quizId ?? ''}/${createFrom.deckId ?? ''}/${createFrom.folderId ?? ''}`}
-                sets={recent}
-                startSetId={createFrom.setId ?? null}
-                startNoteId={createFrom.noteId ?? null}
-                startQuizId={createFrom.quizId ?? null}
-                startDeckId={createFrom.deckId ?? null}
-                startFolderId={createFrom.folderId ?? null}
-                ai={settings.ai}
-                onAiChange={(ai) => updateSettings({ ...settings, ai })}
-                onManage={() => openSettings('ai')}
-                onPrivacy={() => openSettings('about')}
-                onSave={saveMade}
-                onAddCards={addCardsAndStudy}
-              />
-            )}
-
-            {view === 'ask' && <Assistant key="page" {...assistantProps} layout="page" onClose={() => goTo('home')} />}
 
             {view === 'note' && itemId && (
               <NotePage
@@ -433,6 +489,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onBack={() => openFolder(notes.find((n) => n.id === itemId)?.folderId ?? null)}
                 onMakeSet={(note) => void makeSetFromNote(note)}
                 onOpenSet={openSet}
+                onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+                onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
                 onAsk={(note) => {
                   askAi('Explain this note simply and point out what matters most.', null, { label: `Note: ${noteTitle(note)}`, text: noteMarkdown(note).slice(0, 20_000) });
                 }}
@@ -459,7 +517,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                   }
                   askAi(tutorStarter(true), null, context ?? undefined, { auto: true, tutor: true, noteId: note.id });
                 }}
-                onMakeWithAi={(note) => openCreate({ noteId: note.id, folderId: note.folderId })}
+                onAskMake={(note) => askAi('', null, undefined, { make: true, noteId: note.id, folderId: note.folderId ?? undefined })}
                 onDeleted={(note) => {
                   openFolder(note.folderId);
                   showToast({ text: `Deleted ${noteTitle(note)}.`, undo: () => noteStore.put(note) });
@@ -475,7 +533,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onBack={() => openFolder(deckStore.get(itemId)?.folderId ?? null)}
                 onDeleted={(deck) => openFolder(deck.folderId)}
                 onAsk={hasAi ? (text, context) => askAi(text, null, context) : undefined}
-                onMakeWithAi={(deck) => openCreate({ deckId: deck.id, folderId: deck.folderId })}
+                onStudyDeck={(deck, next) => void openDeckInMode(deck, next)}
+                onAskMake={(deck) => askAi('', null, undefined, { make: true, deckId: deck.id, folderId: deck.folderId ?? undefined })}
                 showToast={showToast}
                 startEditing={startEditingDeckId === itemId}
               />
@@ -495,8 +554,10 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                   showToast({ text: `Deleted ${quiz.title}.`, undo: () => quizStore.put(quiz) });
                 }}
                 onAsk={hasAi ? (text, context) => askAi(text, null, context) : undefined}
-                onMakeWithAi={(quiz) => openCreate({ quizId: quiz.id, folderId: quiz.folderId })}
+                onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+                onAskMake={(quiz) => askAi('', null, undefined, { make: true, quizId: quiz.id, folderId: quiz.folderId ?? undefined })}
                 showToast={showToast}
+                startEditing={startEditingQuizId === itemId}
               />
             )}
 
@@ -574,13 +635,18 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 setDraft('');
               }}
               onNewNote={() => newNote()}
-              onMakeWithAi={() => openCreate()}
               onAsk={() => goTo('ask')}
               onImport={() => {
                 goTo('library');
                 setImportOpen(true);
               }}
               onOpenSet={openSet}
+              onOpenSetMode={(id, next) => openRoute({ view: 'set', setId: id, mode: next })}
+              onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
+              onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
+              onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
+              onGoStudy={() => goTo('study')}
+              onGoGames={() => goTo('games')}
               onOpenNote={(id) => goTo('note', id)}
               onOpenQuiz={(id) => goTo('quiz', id)}
               onOpenDeck={(id) => goTo('deck', id)}
@@ -649,7 +715,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                   moveSets={moveSets}
                   hasAi={hasAi}
                   askAi={askAi}
-                  openCreate={openCreate}
+                  onMakeMore={() => askAi('', openSetId, undefined, { make: true, folderId: openSaved?.folderId ?? undefined })}
                   openSetId={openSetId}
                   ai={settings.ai}
                   openMode={openMode}
@@ -677,21 +743,32 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
               </Suspense>
             </ChunkBoundary>
           )}
+
+          {/* One Ask AI panel for the page and the dock: the same instance flips
+              layout with the route, and stays mounted while a reply runs, so
+              opening a saved item from the chat never stops the reply. */}
+          {(view === 'ask' || askOpen || askRunning) && (
+            <ChunkBoundary compact>
+              <Suspense fallback={null}>
+                <div id="assistant" className={view === 'ask' ? 'assistant-page-host' : 'assistant-dock'}>
+                  <Assistant
+                    key="assistant"
+                    {...assistantProps}
+                    layout={view === 'ask' ? 'page' : 'dock'}
+                    onClose={closeAsk}
+                    onExpand={() => goTo('ask')}
+                    onRunningChange={setAskRunning}
+                  />
+                </div>
+              </Suspense>
+            </ChunkBoundary>
+          )}
         </main>
         <Toast toast={toast} onDismiss={dismissToast} />
         {paletteOpen && (
           <ChunkBoundary compact>
             <Suspense fallback={null}>
               <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />
-            </Suspense>
-          </ChunkBoundary>
-        )}
-        {askOpen && view !== 'ask' && (
-          <ChunkBoundary compact>
-            <Suspense fallback={null}>
-              <div id="assistant" className="assistant-dock">
-                <Assistant key="dock" {...assistantProps} onClose={() => setAskOpen(false)} onExpand={() => goTo('ask')} />
-              </div>
             </Suspense>
           </ChunkBoundary>
         )}

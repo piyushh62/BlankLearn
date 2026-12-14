@@ -94,8 +94,8 @@ and still needs a connection to the learner's own provider.
 ## Bring-your-own-key AI
 
 AI is optional and off until the learner registers a connection in Settings →
-AI connections. It powers Make with AI (`#/create`) and Ask AI (`#/ask`, also a
-side panel while studying). It never touches the cloze engine, grading or answer keys.
+AI connections. It powers Ask AI (`#/ask`, also a side panel while studying),
+including making study material from the chat with its tools. It never touches the cloze engine, grading or answer keys.
 
 - **Keys stay on this device** (`src/client/ai/keyStore.ts`), one per
   connection id, so a request only carries the key given for that connection.
@@ -156,9 +156,12 @@ side panel while studying). It never touches the cloze engine, grading or answer
   answers can link to them; a model that supports tools can look up notes,
   quizzes and folders, and read one, while answering. Nothing is sent until the learner
   presses a button or Enter.
-- **What is kept:** Ask AI's conversations (`blanklearn:chat:v2`) and recent
-  creations (`blanklearn:create:v2`) are saved in this browser, like notes, and
-  are in backups. That includes the chat's summary and the first 6,000
+- **What is kept:** Ask AI's conversations (`blanklearn:chat:v2`) are saved in
+  this browser, like notes, and are in backups. Creations saved by the old
+  Make screen (`blanklearn:create:v2`) are folded into conversations once, on
+  the first Ask AI open after the update, and the creation keys are then
+  cleared after the merged chats save; an old backup still carrying them
+  restores into the same one-time fold. That includes the chat's summary and the first 6,000
   characters of a reply's thinking, which is shown to the learner and not sent
   back with later questions. (DeepSeek's API needs it back while the same reply
   is still using tools.) Provider error text is shown with any copy of the key
@@ -191,8 +194,7 @@ side panel while studying). It never touches the cloze engine, grading or answer
   Claude never receives audio. The microphone is opened only while
   recording and released when it stops or the chat closes.
 - **Sources in the references panel** (`src/client/ai/sources.ts`,
-  `pdfImages.ts`, `references.ts`; #294) work the same way in both Make
-  with AI and Ask AI. Photos are resized and re-encoded in the browser; a
+  `pdfImages.ts`, `references.ts`; #294) work the same way in Ask AI. Photos are resized and re-encoded in the browser; a
   PDF with no text layer is rendered page by page to pictures in the
   browser (pdf.js, lazy-loaded; at most 10 pages) and sent like a photo;
   a recording or audio file is checked and capped at 5 minutes per
@@ -203,10 +205,10 @@ side panel while studying). It never touches the cloze engine, grading or answer
   links (native Gemini, and Gemini models routed through an aggregator);
   the browser never fetches the video or its captions, so every other
   model is told to paste a transcript instead. Media attached this way
-  lives only in page memory until it is sent — never in storage, backups
-  or saved creations — and Ask AI detaches it after the turn it rode on.
-  An audio or video Make reply carries its verbatim transcript, saved as
-  its own editable note beside the study notes, cards and quiz.
+  lives only in page memory until it is sent — never in storage or backups
+  — and Ask AI detaches it after the turn it rode on. An audio or video
+  reply carries its verbatim transcript in the reply text, saveable as a
+  note like any other reply.
 - **Long chats** (`src/client/components/Assistant.tsx`) mount only nearby
   messages (with a "Show all" option, which screen-reader and find-in-page
   users may prefer), batch streamed text to animation frames, and save chats
@@ -235,8 +237,7 @@ side panel while studying). It never touches the cloze engine, grading or answer
   button. Only a tool call the app has checked can save, as below.
 - **Quizzes and choices written in a reply stay in the browser.** A ```` ```quiz ````
   block in an Ask AI reply is played inline and graded in the browser from
-  that block (`InlineQuiz`), and Make with AI previews its quizzes the same
-  way. That is the learner's own provider answering the learner directly —
+  that block (`InlineQuiz`). That is the learner's own provider answering the learner directly —
   the block (answers included, as the reply text itself already shows them)
   never goes through BlankLearn's server, so the "answer key: server only"
   rows above, which govern the server's own generate responses, do not apply
@@ -337,7 +338,7 @@ side panel while studying). It never touches the cloze engine, grading or answer
   explicitly asks for that exact thing to be remembered, and credential-shaped
   text is refused outright. `search_past_chats` searches saved Ask AI
   conversations locally and returns short dated snippets. Memory is not sent
-  to Make with AI, recall checks or grading, holds no keys, is included in
+  to recall checks or grading, holds no keys, is included in
   backups, and is cleared by Delete everything.
 - **Explainer style (Ask AI explanations only).** When a learner asks a
   question in Ask AI and the Explainer setting is on (Settings → AI, on by
@@ -347,7 +348,7 @@ side panel while studying). It never touches the cloze engine, grading or answer
   the licence in the app's served `third-party-licenses.txt`). It shapes only
   that reply's prose: answer first, numbered steps, one next study action.
   It is never sent for a make/add/move turn, never shapes created cards,
-  notes, quizzes or packs, and never goes to Make with AI, recall feedback,
+  notes, quizzes or packs, and never goes to recall feedback,
   compaction or error text. Its safety rules outrank its brevity rules, and
   it never mentions or assumes any condition about the learner.
 - **Prompt injection is not authority.** Notes, card text, provider errors and
@@ -462,7 +463,7 @@ storage refuses the write. Collection entries are validated row by row before an
 stored: an unreadable entry is left out and named, and one with unreadable rows keeps only
 the readable ones (kept as their original JSON, so newer fields on good rows survive) —
 both need the same confirm, so a damaged backup element never silently
-empties the library. The session, the AI chats and Create histories, per-set progress and
+empties the library. The session, the AI chats and any not-yet-folded Make creations, per-set progress and
 image payloads are validated the same way: an entry that does not parse, or that its parser
 rejects entirely, is left out and named, while a readable one restores as written. A quiz
 or presentation that loses a question or a slide while parsing is also named before the

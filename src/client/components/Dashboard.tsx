@@ -65,7 +65,7 @@ export default function Dashboard({ sets, day, dailyGoal, quizDue = 0, onOpenSet
     <section className="dashboard" aria-labelledby="dashboard-heading">
       <div className="page-head-row">
         <h2 id="dashboard-heading" className="page-title">
-          Dashboard
+          Progress
         </h2>
         <div className="page-tools">
           <button type="button" className="btn btn-link" onClick={onNewSet}>

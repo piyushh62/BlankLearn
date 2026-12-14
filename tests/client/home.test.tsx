@@ -22,7 +22,6 @@ function renderHome(onMakeSet: () => Promise<void>, busy = false) {
       onMakeSet={onMakeSet}
       onSaveNote={() => {}}
       onNewNote={() => {}}
-      onMakeWithAi={() => {}}
       onAsk={() => {}}
       onImport={() => {}}
       onOpenSet={() => {}}

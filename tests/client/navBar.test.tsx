@@ -30,7 +30,6 @@ function sidebarProps(overrides: Partial<SidebarProps> = {}): SidebarProps {
     newNote: vi.fn(),
     newDeck: vi.fn(),
     newSet: vi.fn(),
-    openCreate: vi.fn(),
     newFolder: vi.fn(),
     notes: [],
     quizzes: [],
@@ -108,42 +107,42 @@ describe('the active rail button inside restored folder cycles (W3-10)', () => {
 });
 
 describe('the phone bottom bar', () => {
-  it('has five tabs; AI and More open sheets that close with Escape and give focus back', async () => {
+  it('has Home, Study, Games, Library and Ask AI tabs; More opens a sheet that closes with Escape and gives focus back', async () => {
     const props = sidebarProps({ phoneBar: true });
     render(<Sidebar {...props} />);
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    for (const name of ['Home', 'Library', 'Review', 'AI', 'More']) {
+    for (const name of ['Home', 'Study', 'Games', 'Library', 'Ask AI', 'More']) {
       expect(within(nav).getByRole('button', { name })).toBeTruthy();
     }
-    expect(within(nav).queryByRole('button', { name: 'Ask AI' })).toBeNull();
-    expect(within(nav).queryByRole('button', { name: 'Make with AI' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Review' })).toBeNull();
     expect(within(nav).queryByRole('button', { name: 'Progress' })).toBeNull();
+    expect(within(nav).queryByRole('button', { name: 'Make with AI' })).toBeNull();
 
-    // The AI sheet offers both AI destinations.
-    const aiTab = within(nav).getByRole('button', { name: 'AI' });
-    fireEvent.click(aiTab);
-    const aiSheet = screen.getByRole('dialog', { name: 'AI' });
-    expect(aiTab.getAttribute('aria-expanded')).toBe('true');
-    expect(within(aiSheet).getByRole('button', { name: 'Make with AI' })).toBeTruthy();
-    expect(within(aiSheet).getByRole('button', { name: 'Ask AI' })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(within(aiSheet).getByRole('button', { name: 'Make with AI' })));
-    // Tab wraps inside the sheet instead of leaving it.
-    (within(aiSheet).getByRole('button', { name: 'Close' }) as HTMLElement).focus();
-    fireEvent.keyDown(within(aiSheet).getByRole('button', { name: 'Close' }), { key: 'Tab' });
-    expect(document.activeElement).toBe(within(aiSheet).getByRole('button', { name: 'Make with AI' }));
-    // Escape closes and focus returns to the AI tab.
-    fireEvent.keyDown(within(aiSheet).getByRole('button', { name: 'Make with AI' }), { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.activeElement).toBe(aiTab);
-
-    // The More sheet carries Progress, Settings and Go to….
+    // The More sheet carries the rest: Review, Progress, the content homes, Settings and Go to….
     const moreTab = within(nav).getByRole('button', { name: 'More' });
     fireEvent.click(moreTab);
     const moreSheet = screen.getByRole('dialog', { name: 'More' });
+    expect(moreTab.getAttribute('aria-expanded')).toBe('true');
+    expect(within(moreSheet).getByRole('button', { name: 'Review' })).toBeTruthy();
     expect(within(moreSheet).getByRole('button', { name: 'Progress' })).toBeTruthy();
+    expect(within(moreSheet).getByRole('button', { name: 'Notes' })).toBeTruthy();
+    expect(within(moreSheet).getByRole('button', { name: 'Flashcards' })).toBeTruthy();
+    expect(within(moreSheet).getByRole('button', { name: 'Quizzes' })).toBeTruthy();
+    expect(within(moreSheet).getByRole('button', { name: 'Presentations' })).toBeTruthy();
     expect(within(moreSheet).getByRole('button', { name: 'Settings' })).toBeTruthy();
     expect(within(moreSheet).getByRole('button', { name: 'Go to…' })).toBeTruthy();
-    fireEvent.click(within(moreSheet).getByRole('button', { name: 'Progress' }));
+    await waitFor(() => expect(document.activeElement).toBe(within(moreSheet).getByRole('button', { name: 'Review' })));
+    // Tab wraps inside the sheet instead of leaving it.
+    (within(moreSheet).getByRole('button', { name: 'Close' }) as HTMLElement).focus();
+    fireEvent.keyDown(within(moreSheet).getByRole('button', { name: 'Close' }), { key: 'Tab' });
+    expect(document.activeElement).toBe(within(moreSheet).getByRole('button', { name: 'Review' }));
+    // Escape closes and focus returns to the More tab.
+    fireEvent.keyDown(within(moreSheet).getByRole('button', { name: 'Review' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(moreTab);
+
+    fireEvent.click(moreTab);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'More' })).getByRole('button', { name: 'Progress' }));
     expect(props.goTo).toHaveBeenCalledWith('dashboard');
     expect(screen.queryByRole('dialog')).toBeNull();
   });

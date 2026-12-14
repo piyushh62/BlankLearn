@@ -48,6 +48,14 @@ describe('work log summary', () => {
     expect(summarizeWork({ thinkingMs: 3000, hasThinking: true })).toBe('Worked for 3s · thought');
     expect(summarizeWork({ ms: 8000, actions: [action({ state: 'failed' })] })).toBe('Worked for 8s · used 1 tool, 1 failed');
   });
+
+  it('does not count a failure the AI then retried successfully', () => {
+    const actions = [
+      action({ id: 'a1', tool: 'create_quiz', state: 'failed' }),
+      action({ id: 'a2', tool: 'create_quiz', state: 'done' })
+    ];
+    expect(summarizeWork({ ms: 8000, actions })).toBe('Worked for 8s · used 2 tools');
+  });
 });
 
 describe('WorkLog', () => {
@@ -73,6 +81,64 @@ describe('WorkLog', () => {
     fireEvent.keyDown(toggle, { key: 'Enter' });
     fireEvent.click(toggle);
     expect(screen.queryByText('Create set “Cells” with 12 cards')).toBeNull();
+  });
+
+  it('shows a friendly label and plain sentence for a failed validation, with the raw error behind Details', () => {
+    const { container } = render(
+      <WorkLog
+        actions={[
+          action({
+            id: 'a1',
+            tool: 'create_quiz',
+            summary: 'Make a quiz',
+            write: false,
+            state: 'failed',
+            detail: 'The AI sent this in the wrong shape, so it was not saved.',
+            techDetail: 'Invalid arguments for create_quiz: questions must be a JSON array of objects, not a string.'
+          })
+        ]}
+      />
+    );
+    // A failure keeps the log open, as in the test below.
+    expect(screen.getByText('Make a quiz')).toBeTruthy();
+    expect(container.querySelector('.worklog-step-detail')?.textContent).toBe('The AI sent this in the wrong shape, so it was not saved.');
+    const details = container.querySelector('details.worklog-tech');
+    expect(details?.querySelector('summary')?.textContent).toBe('Details');
+    expect(details?.textContent).toContain('questions must be a JSON array of objects');
+  });
+
+  it('turns a legacy raw-id row into the friendly label and plain sentence too', () => {
+    const { container } = render(
+      <WorkLog
+        actions={[
+          action({
+            id: 'a1',
+            tool: 'create_quiz',
+            summary: 'Use create_quiz',
+            write: false,
+            state: 'failed',
+            detail: 'Invalid arguments for create_quiz: questions: Too big: expected string to have <=100 characters.'
+          })
+        ]}
+      />
+    );
+    expect(screen.getByText('Make a quiz')).toBeTruthy();
+    expect(screen.queryByText(/Use create_quiz/)).toBeNull();
+    expect(container.querySelector('.worklog-step-detail')?.textContent).toBe('The AI sent this in the wrong shape, so it did not run.');
+    expect(container.querySelector('details.worklog-tech')?.textContent).toContain('Too big');
+  });
+
+  it('reads a failed first try as retried when the same job then succeeds', () => {
+    render(
+      <WorkLog
+        actions={[
+          action({ id: 'a1', tool: 'create_quiz', summary: 'Make a quiz', write: false, state: 'failed', detail: 'The AI sent this in the wrong shape, so it was not saved.', techDetail: 'Invalid arguments for create_quiz: x.' }),
+          action({ id: 'a2', tool: 'create_quiz', summary: 'Make a quiz', write: false, state: 'done', detail: 'Saved.' })
+        ]}
+      />
+    );
+    expect(screen.getByText(/Didn’t work first time, so the AI tried again\./)).toBeTruthy();
+    expect(screen.queryByText(/was not saved/)).toBeNull();
   });
 
   it('shows failed rows with their one-line reason and keeps Undo on done writes', () => {
@@ -244,7 +310,6 @@ describe('chat integration', () => {
         onAiChange={none}
         onManage={none}
         onPrivacy={none}
-        onCreate={none}
         onCreateSet={none}
         onAddCards={none}
         onClose={none}
@@ -357,6 +422,62 @@ describe('chat integration', () => {
     expect(screen.getByText('Question 2 of 2')).toBeTruthy();
     expect(screen.getByText('Saved ✓')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save quiz' })).toBeNull();
+  });
+
+  it('keeps a running reply alive when the panel flips from page to dock (navigation mid-reply)', async () => {
+    const onRunningChange = vi.fn();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        controller.enqueue(encoder.encode(delta({ content: 'Still going' })));
+        await gate;
+        controller.enqueue(encoder.encode(delta({ content: ' — done here.' }) + delta({}, 'stop') + 'data: [DONE]\n\n'));
+        controller.close();
+      }
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { status: 200 })));
+    setApiKey('openai', KEY);
+    const conn = newConnection('openai', []);
+    const ai: AiSettings = { connections: [conn], active: { connectionId: conn.id, model: 'gpt-4.1-mini' } };
+    const none = () => {};
+    const panel = (layout: 'page' | 'dock') => (
+      <Assistant
+        sets={[]}
+        layout={layout}
+        contextSetId={null}
+        ai={ai}
+        onAiChange={none}
+        onManage={none}
+        onPrivacy={none}
+        onCreateSet={none}
+        onAddCards={none}
+        onClose={none}
+        onRunningChange={onRunningChange}
+        request={null}
+        confirmSaves={false}
+        onSaveQuiz={none}
+      />
+    );
+    const { rerender } = render(panel('page'));
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Say something slowly' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(onRunningChange).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(screen.getByText(/Still going/)).toBeTruthy());
+
+    // The learner opens a saved item: the app flips this same panel to the
+    // dock instead of unmounting it, so the run must carry on here.
+    rerender(panel('dock'));
+    expect(screen.getByText(/Still going/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+
+    release();
+    await waitFor(() => expect(screen.getByText(/Still going — done here\./)).toBeTruthy());
+    await waitFor(() => expect(onRunningChange).toHaveBeenLastCalledWith(false));
+    expect(screen.queryByText(/\(stopped\)/)).toBeNull();
   });
 
   it('disables a spent choices row after the learner types instead', () => {

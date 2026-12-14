@@ -36,8 +36,8 @@ all the pairs in as few moves as you can; arrow keys move between tiles.
 |---|---|
 | ![Library with progress rings and a hover card](docs/screenshots/library-hover-card.png) | ![Dashboard with goal, streak, calendar and each set's progress](docs/screenshots/dashboard.png) |
 | **Library**: a ring per set shows how much is memorized. Rest the pointer on a set for its stats and a shortcut into each mode. | **Dashboard**: today against your goal, streak, a four-week calendar, what to study next and every set's standing. |
-| ![Deleting a set shows a toast with Undo](docs/screenshots/undo-toast.png) | ![Make with AI: a topic, what to make, and which folder](docs/screenshots/create-with-ai.png) |
-| **Undo, not "are you sure?"**: deletes happen at once and a toast offers Undo, progress included. Tick several sets to merge, download or delete them together. | **Make with AI** (optional): notes, flashcards, a quiz and a presentation from one request, saved together. |
+| ![Deleting a set shows a toast with Undo](docs/screenshots/undo-toast.png) | ![Ask AI: one-tap makes for notes, cards, a quiz, slides and tricks](docs/screenshots/create-with-ai.png) |
+| **Undo, not "are you sure?"**: deletes happen at once and a toast offers Undo, progress included. Tick several sets to merge, download or delete them together. | **Ask AI makes** (optional): one tap in Ask AI makes notes, flashcards, a quiz, a presentation and memory tricks, saved through tools alongside the thing you started from. |
 
 ![Recall: type over your notes like a typing tutor, then write them from memory](docs/screenshots/recall-typing.png)
 
@@ -135,7 +135,7 @@ sidebar, or pick System in Settings to follow your device.
 - A command palette (`⌘K` / `Ctrl+K`, or "Go to…" in the sidebar) for every
   set, study mode, screen, setting and action.
 - Library search, a 25/5 focus timer in the sidebar, and every screen at its
-  own address (`#/dashboard`, `#/create`, `#/settings/ai`, …).
+  own address (`#/dashboard`, `#/ask`, `#/settings/ai`, …).
 - Phones get a bottom navigation bar, with flashcard and learn controls in a
   floating bar above it.
 - Your work saves automatically in the browser (IndexedDB; no cookies, no
@@ -155,17 +155,13 @@ sidebar, or pick System in Settings to follow your device.
 
   Free tiers change, and some keep or train on what you send. Each connection
   says so.
-  - **Make with AI** (`#/create`): notes, flashcards, a quiz, a presentation
-    and memory tricks in one go, from a topic, pasted text, files, or a note,
-    set, quiz or presentation you have. Pick a preset ("Everything") or tick
-    the parts yourself, keep the parts you want, choose a folder and save;
-    the result links to everything saved and to every way to study the set,
-    with Undo. Ask for changes ("shorter definitions") without starting over.
-    The same button on a note, set, quiz or presentation page opens the form
-    already filled from that item; without a connection it shows how to
-    connect one.
-  - **Ask AI** (`#/ask`, or `⌘J` / `Ctrl+J` beside what you're studying):
-    answers can link straight to a set's flashcards, a test or review, and can
+  - **Ask AI** (`#/ask`, or `⌘J` / `Ctrl+J` beside what you're studying): the one
+    AI place. One-tap chips (Everything, Flashcards, Quiz, Notes, Presentation
+    and Memory tricks) make study material from a topic, pasted text, files, or
+    an attached note, set, quiz, presentation or folder — the same choices wait
+    on those pages as Make more buttons — and the agent saves it with its tools.
+    Without a connection, the flow shows how to connect one. Answers can link
+    straight to a set's flashcards, a test or review, and can
     draw: diagrams (Mermaid), charts (Vega-Lite), graphs of functions, charts
     of your own progress taken from your saved data, and things to play with:
     physics simulations, forces and circuits, molecules, balanced equations

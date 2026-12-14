@@ -10,6 +10,7 @@ import { parseActions } from './actions';
 import { parseSummary, type ChatSummary } from './compaction';
 import { clientStorage } from '../clientStorage';
 import type { AiChoice } from './connections';
+import type { Creation } from './create';
 import { ID_PATTERN } from '../collection';
 
 export const CONVERSATIONS_KEY = 'blanklearn:chat:v2';
@@ -235,6 +236,88 @@ export function conversationToMarkdown(conversation: Conversation, now = new Dat
     for (const clip of message.audio ?? []) lines.push(`[Audio attached: ${clip.name}, ${clipLength(clip.seconds)}]`, '');
   }
   return `${lines.join('\n').trim()}\n`;
+}
+
+/**
+ * One saved Make reply as a chat message. Markdown replies carry over
+ * as written (their ```cards / ```quiz blocks keep the usual Save and Open
+ * cards); a structured JSON reply is laid out the same way, so its cards,
+ * quiz and slides stay saveable instead of showing raw JSON.
+ */
+function creationContent(content: string): string {
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch {
+    return content;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return content;
+  const r = value as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof r.transcript === 'string' && r.transcript.trim()) parts.push(r.transcript.trim());
+  if (typeof r.notes === 'string' && r.notes.trim()) parts.push(r.notes.trim());
+  if (Array.isArray(r.cards) && r.cards.length) {
+    // One card per line, split at the first " | " when saved: line breaks fold
+    // to spaces, and a pipe inside a term becomes "∣" (U+2223), which reads the
+    // same but is not a separator, so `|x|` and "A | B" terms survive whole.
+    const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim();
+    const lines = r.cards
+      .map((card) => {
+        if (typeof card === 'string') return oneLine(card);
+        if (!card || typeof card !== 'object') return '';
+        const c = card as Record<string, unknown>;
+        const term = typeof c.term === 'string' ? c.term : typeof c.front === 'string' ? c.front : '';
+        const def = typeof c.definition === 'string' ? c.definition : typeof c.back === 'string' ? c.back : '';
+        const cleanTerm = oneLine(term).replace(/\|/g, '\u2223');
+        return cleanTerm ? `${cleanTerm} | ${oneLine(def)}` : '';
+      })
+      .filter(Boolean);
+    if (lines.length) parts.push(['```cards', ...lines, '```'].join('\n'));
+  }
+  if (r.quiz && typeof r.quiz === 'object') parts.push(['```quiz', JSON.stringify(r.quiz), '```'].join('\n'));
+  if (r.slides && typeof r.slides === 'object') parts.push(['```slides', JSON.stringify(r.slides), '```'].join('\n'));
+  if (typeof r.tricks === 'string' && r.tricks.trim()) parts.push(r.tricks.trim());
+  return parts.length ? parts.join('\n\n') : content;
+}
+
+/** The chat id a migrated creation gets; deterministic, so a second run adds nothing. */
+export function migratedCreationId(creation: Creation): string {
+  return `made-${creation.id}`.slice(0, 64);
+}
+
+/** One saved Make creation as an Ask AI conversation, turns and all. */
+export function conversationFromCreation(creation: Creation): Conversation {
+  const base = creation.createdAt > 0 ? creation.createdAt : Date.now();
+  const turns = creation.state.turns ?? [];
+  const messages: ChatMessage[] = turns.length
+    ? turns.map((turn, i) => ({
+        role: turn.role,
+        content: turn.role === 'assistant' ? creationContent(turn.content) : turn.content,
+        at: base + i * 1000
+      }))
+    : [{ role: 'user', content: creation.state.topic.trim() || creation.title, at: base }];
+  return {
+    id: migratedCreationId(creation),
+    title: `Made with AI: ${creation.title}`.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_CHARS),
+    ...(creation.state.setId ? { setId: creation.state.setId } : {}),
+    createdAt: base,
+    updatedAt: Math.max(creation.updatedAt > 0 ? creation.updatedAt : base, messages[messages.length - 1]?.at ?? base),
+    messages
+  };
+}
+
+/**
+ * Saved Make creations folded into the chat list, newest first. Creations
+ * whose chat already exists are skipped, so running this on every Ask AI
+ * open is safe; the caller clears the creation keys once the merged list
+ * has saved. Returns the same list when nothing was added.
+ */
+export function migrateCreations(existing: readonly Conversation[], creations: readonly Creation[]): Conversation[] {
+  if (!creations.length) return [...existing];
+  const known = new Set(existing.map((c) => c.id));
+  const added = creations.filter((c) => !known.has(migratedCreationId(c))).map(conversationFromCreation);
+  if (!added.length) return [...existing];
+  return [...added, ...existing].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_CONVERSATIONS);
 }
 
 export function formatStorage(bytes: number): string {

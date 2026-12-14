@@ -21,6 +21,20 @@ export const SET_MODE_IDS = [
 
 export type StudyModeId = (typeof SET_MODE_IDS)[number];
 
+/** The five ways to study a set; the other nine are games. */
+export const STUDY_MODE_IDS: readonly StudyModeId[] = ['blanks', 'flashcards', 'learn', 'test', 'recall'];
+export const GAME_MODE_IDS: readonly StudyModeId[] = [
+  'match',
+  'memory',
+  'arcade',
+  'blocks',
+  'bonds',
+  'crossword',
+  'helix',
+  'truefalse',
+  'assemble'
+];
+
 /**
  * Games whose best score is kept in SetProgress.gameBest, where a bigger
  * score wins. (Match and Memory keep fastest times; Arcade and Blocks have
@@ -36,5 +50,5 @@ export const formatTenths = (tenths: number) => `${(tenths / 10).toFixed(1)}s`;
 
 /** In-app addresses the AI may open (open_screen) or put on a choice button. */
 export const IN_APP_HREF = new RegExp(
-  `^#\\/(?:library|review|dashboard|ask|create|settings(?:\\/(?:general|study|data|ai|about))?|folder\\/[a-z0-9]{1,40}|note\\/[a-z0-9]{1,40}|quiz\\/[a-z0-9]{1,40}|deck\\/[a-z0-9]{1,40}|set\\/[0-9a-z]{1,40}(?:\\/(?:${SET_MODE_IDS.join('|')}))?)?$`
+  `^#\\/(?:library|study|games|notes|sets|quizzes|presentations|review|dashboard|ask|create|settings(?:\\/(?:general|study|data|ai|about))?|folder\\/[a-z0-9]{1,40}|note\\/[a-z0-9]{1,40}|quiz\\/[a-z0-9]{1,40}|deck\\/[a-z0-9]{1,40}|set\\/[0-9a-z]{1,40}(?:\\/(?:${SET_MODE_IDS.join('|')}))?)?$`
 );

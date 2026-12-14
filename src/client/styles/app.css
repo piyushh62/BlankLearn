@@ -55,6 +55,8 @@
 }
 @media (max-width: 640px) {
   .home-starts { grid-template-columns: 1fr 1fr; }
+  /* An odd last tile spans the row rather than sitting alone in half of it. */
+  .home-start:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .blank-level-hint { display: none; }
   .home-count { margin-left: 0; width: 100%; }
 }

@@ -278,7 +278,7 @@ const getDashboard: RegisteredTool<Record<string, never>> = {
   schema: NONE,
   validate: z.object({}) as unknown as z.ZodType<Record<string, never>>,
   permission: 'read',
-  summary: () => 'Check your dashboard',
+  summary: () => 'Check your progress',
   handler: async (_input, context) => {
     const day = context.today();
     const sets = context.sets();
@@ -686,7 +686,7 @@ const checkAbort = (context: ToolContext) => {
 const createStudyPacks: RegisteredTool<{ packs: StudyPack[] }> = {
   name: 'create_study_packs',
   description:
-    'Create several complete study packs in one call. Use this for multi-part jobs such as one folder per chapter: each pack can make or reuse one folder and save a note, a flashcard set and a quiz into it. Prefer this over many separate create_folder/create_note/create_set/create_quiz calls. Nothing deletes or overwrites.',
+    'Create several complete study packs in one call. Use this for multi-part jobs such as one folder per chapter: each pack can make or reuse one folder and save a note, a flashcard set and a quiz into it. Prefer this over many separate create_folder/create_note/create_set/create_quiz calls. Cards must work in every study mode: short distinct terms, self-contained definitions under 25 words. Nothing deletes or overwrites.',
   schema: {
     type: 'object',
     properties: {
@@ -934,11 +934,189 @@ export function toolDefinitions(tools: readonly RegisteredTool<any>[] = TOOLS): 
   return tools.map((t) => ({ name: t.name, description: t.description, parameters: t.schema }));
 }
 
-const describeIssues = (error: z.ZodError) =>
-  error.issues
+/**
+ * Lenient argument shapes, walked against the tool's own JSON schema before
+ * validation: some providers send an array (or the whole arguments object)
+ * as a JSON-encoded string, and numbers and booleans as strings. Where the
+ * schema says array or object and the value is a string that parses as JSON
+ * of that type, the parsed value is used (recursively, so nested items work
+ * too); where it says number or integer, a plain numeric string becomes the
+ * number; where it says boolean, "true" and "false" become the boolean.
+ * Nothing else is coerced and no missing field is invented. Pure and
+ * deterministic: the input is never mutated.
+ */
+export function coerceToolArguments(args: unknown, schema: Record<string, unknown>): unknown {
+  const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  const parsedJson = (s: string, want: 'array' | 'object'): unknown => {
+    const t = s.trim();
+    if (want === 'array' && !t.startsWith('[')) return undefined;
+    if (want === 'object' && !t.startsWith('{')) return undefined;
+    try {
+      const v: unknown = JSON.parse(t);
+      return want === 'array' ? (Array.isArray(v) ? v : undefined) : asRecord(v);
+    } catch {
+      return undefined;
+    }
+  };
+  const walk = (value: unknown, node: Record<string, unknown> | undefined): unknown => {
+    if (!node) return value;
+    const type = typeof node.type === 'string' ? node.type : undefined;
+    if (typeof value === 'string') {
+      if (type === 'array' || type === 'object') {
+        const parsed = parsedJson(value, type);
+        if (parsed === undefined) return value;
+        value = parsed;
+      } else if (type === 'number' || type === 'integer') {
+        const t = value.trim();
+        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) return value;
+        const n = Number(t);
+        return Number.isFinite(n) ? n : value;
+      } else if (type === 'boolean') {
+        const t = value.trim().toLowerCase();
+        if (t === 'true') return true;
+        if (t === 'false') return false;
+        return value;
+      } else {
+        return value;
+      }
+    }
+    if (Array.isArray(value)) {
+      const items = asRecord(node.items);
+      return items ? value.map((item) => walk(item, items)) : value;
+    }
+    const obj = asRecord(value);
+    if (obj) {
+      const props = asRecord(node.properties);
+      if (!props) return value;
+      const out: Record<string, unknown> = { ...obj };
+      for (const key of Object.keys(obj)) {
+        const child = asRecord(props[key]);
+        if (child) out[key] = walk(obj[key], child);
+      }
+      return out;
+    }
+    return value;
+  };
+  return walk(args, schema);
+}
+
+type DynIssue = z.ZodIssue & { expected?: unknown; origin?: unknown; maximum?: unknown; minimum?: unknown };
+
+const ISSUE_PRIORITY: Record<string, number> = { invalid_type: 0, invalid_value: 1, invalid_format: 2, custom: 3, too_big: 4, too_small: 4 };
+
+const nounFor = (t: string): string =>
+  ({ string: 'a string', number: 'a number', integer: 'a whole number', boolean: 'a boolean', array: 'an array', object: 'an object', undefined: 'undefined', null: 'null' })[t] ?? `a ${t}`;
+
+/** The shape a schema node asks for, in words a model can act on. */
+function shapePhrase(node: Record<string, unknown> | undefined, issue: DynIssue): string {
+  const fromType = (t: string, n?: Record<string, unknown>): string => {
+    if (t === 'array') {
+      const items = n?.items && typeof n.items === 'object' && !Array.isArray(n.items) ? (n.items as Record<string, unknown>) : undefined;
+      const it = typeof items?.type === 'string' ? items.type : undefined;
+      if (it === 'object') return 'a JSON array of objects';
+      if (it === 'string') return 'a JSON array of strings';
+      if (it === 'number' || it === 'integer') return 'a JSON array of numbers';
+      if (it === 'boolean') return 'a JSON array of booleans';
+      if (it === 'array') return 'a JSON array of arrays';
+      return 'a JSON array';
+    }
+    if (t === 'boolean') return 'true or false';
+    return nounFor(t);
+  };
+  // The validator's "int" is stricter than a schema's "number": a float sent to a whole-number field names that.
+  const wantsInt = issue.expected === 'int' || issue.expected === 'integer';
+  const t = wantsInt ? 'integer' : typeof node?.type === 'string' ? node.type : typeof issue.expected === 'string' ? issue.expected : undefined;
+  if (!t) return 'the right shape';
+  // "a JSON object" for objects, but a plain noun elsewhere ("a string").
+  return t === 'object' ? 'a JSON object' : fromType(t, node);
+}
+
+function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
+  let v = value;
+  for (const seg of path) {
+    if (Array.isArray(v) && typeof seg === 'number') v = v[seg];
+    else if (typeof v === 'object' && v !== null && typeof seg === 'string') v = (v as Record<string, unknown>)[seg];
+    else return undefined;
+  }
+  return v;
+}
+
+const receivedPhrase = (value: unknown, issue: DynIssue): string => {
+  if (typeof value === 'number' && !Number.isInteger(value) && (issue.expected === 'int' || issue.expected === 'integer')) return `a fraction (${value})`;
+  if (value !== undefined) {
+    const t = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    return t === 'boolean' ? 'a boolean' : nounFor(t);
+  }
+  const m = /received (\S+)/.exec(issue.message);
+  return m ? nounFor(m[1]!) : 'something else';
+};
+
+function describeOne(issue: DynIssue, schema: Record<string, unknown> | undefined, value: unknown, known: boolean): { key: string; text: string } {
+  const key = issue.path.map(String).join('.');
+  const label = key || 'arguments';
+  const node = schema ? schemaAtPath(schema, issue.path) : undefined;
+  if (issue.code === 'invalid_type') {
+    const shape = shapePhrase(node, issue);
+    if (known && value === undefined && label !== 'arguments') return { key, text: `${label}: is required — send ${shape}` };
+    // Values at the root keep the "arguments:" label; fields read as a sentence.
+    return { key, text: label === 'arguments' ? `${label}: must be ${shape}, not ${receivedPhrase(value, issue)}` : `${label} must be ${shape}, not ${receivedPhrase(value, issue)}` };
+  }
+  if ((issue.code === 'too_big' || issue.code === 'too_small') && /^Too (big|small):/.test(issue.message)) {
+    const origin = typeof issue.origin === 'string' ? issue.origin : undefined;
+    const n = issue.code === 'too_big' ? issue.maximum : issue.minimum;
+    const atMost = issue.code === 'too_big';
+    if (origin === 'string') {
+      if (!atMost && n === 1) return { key, text: `${label}: must not be empty` };
+      return { key, text: atMost ? `${label}: is too long — at most ${String(n)} characters` : `${label}: is too short — at least ${String(n)} characters` };
+    }
+    if (origin === 'array') {
+      const unit = n === 1 ? 'item' : 'items';
+      return { key, text: atMost ? `${label}: has too many items — at most ${String(n)}` : `${label}: must have at least ${String(n)} ${unit}` };
+    }
+    if (origin === 'number') return { key, text: atMost ? `${label}: must be at most ${String(n)}` : `${label}: must be at least ${String(n)}` };
+  }
+  return { key, text: `${label}: ${issue.message}` };
+}
+
+function schemaAtPath(schema: Record<string, unknown>, path: readonly PropertyKey[]): Record<string, unknown> | undefined {
+  const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  let node: Record<string, unknown> | undefined = schema;
+  for (const seg of path) {
+    if (!node) return undefined;
+    node = typeof seg === 'number' ? asRecord(node.items) : typeof seg === 'string' ? asRecord(asRecord(node.properties)?.[seg]) : undefined;
+  }
+  return node;
+}
+
+/**
+ * Validation failures as the model should hear them: each path once, a type
+ * mismatch winning over size complaints on the same path, and the message
+ * naming the shape to send. Custom validator messages (caps with advice,
+ * formats) are kept as written.
+ */
+export function describeIssues(error: z.ZodError, schema?: Record<string, unknown>, value?: unknown): string {
+  const winners = new Map<string, DynIssue>();
+  const order: string[] = [];
+  for (const raw of error.issues) {
+    const issue = raw as DynIssue;
+    const key = issue.path.map(String).join('.');
+    const prev = winners.get(key);
+    if (!prev) {
+      winners.set(key, issue);
+      order.push(key);
+    } else if ((ISSUE_PRIORITY[issue.code] ?? 9) < (ISSUE_PRIORITY[prev.code] ?? 9)) {
+      winners.set(key, issue);
+    }
+  }
+  const known = value !== undefined;
+  return order
     .slice(0, 5)
-    .map((i) => `${i.path.length ? i.path.join('.') : 'arguments'}: ${i.message}`)
+    .map((key) => describeOne(winners.get(key)!, schema, known ? valueAt(value, winners.get(key)!.path) : undefined, known))
+    .map((d) => d.text)
     .join('; ');
+}
 
 /** A call checked against the catalogue: the tool, its validated input and its summary; or why it can't run. */
 export type PreparedCall = { ok: true; tool: RegisteredTool<unknown>; input: unknown; summary: string } | { ok: false; error: string };
@@ -947,8 +1125,9 @@ export type PreparedCall = { ok: true; tool: RegisteredTool<unknown>; input: unk
 export function prepareCall(name: string, args: unknown, context?: Pick<ToolContext, 'sets' | 'folders' | 'notes' | 'quizzes' | 'decks'>): PreparedCall {
   const tool = findTool(name);
   if (!tool) return { ok: false, error: `There is no tool called ${name}. Use one of: ${TOOLS.map((t) => t.name).join(', ')}.` };
-  const parsed = tool.validate.safeParse(args ?? {});
-  if (!parsed.success) return { ok: false, error: `Invalid arguments for ${name}: ${describeIssues(parsed.error)}.` };
+  const coerced = coerceToolArguments(args ?? {}, tool.schema);
+  const parsed = tool.validate.safeParse(coerced);
+  if (!parsed.success) return { ok: false, error: `Invalid arguments for ${name}: ${describeIssues(parsed.error, tool.schema, coerced)}.` };
   return { ok: true, tool, input: parsed.data, summary: tool.summary(parsed.data, context) };
 }
 

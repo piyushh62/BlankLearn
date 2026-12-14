@@ -19,7 +19,6 @@ function renderPanel() {
       onAiChange={() => {}}
       onManage={() => {}}
       onPrivacy={() => {}}
-      onCreate={() => {}}
       onCreateSet={() => {}}
       onAddCards={() => {}}
       onClose={() => {}}

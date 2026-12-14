@@ -3,8 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXPLAINER_PROMPT, explainerPhrase, looksLikeExplanation } from '../../src/client/ai/skills/explainer';
-import { systemPrompt } from '../../src/client/ai/chat';
-import { createPrompt } from '../../src/client/ai/create';
+import { QUICK_MAKE, quickMakePrompt, systemPrompt } from '../../src/client/ai/chat';
 import { recallCheckPrompt } from '../../src/client/ai/recall';
 import { parseAiSettings } from '../../src/client/ai/connections';
 import { parseConversations } from '../../src/client/ai/conversations';
@@ -60,8 +59,8 @@ describe('Explainer style', () => {
       systemPrompt(null, [{ id: 'abc12345', title: 'Cells' }], true, true, true),
       systemPrompt({ title: 'Cells', sourceMarkdown: '# Cells' }, [], false, false, true),
       systemPrompt(null, [], false, false, false),
-      createPrompt({ count: 20, topic: '', kind: 'flashcards', notesTitle: 'Cells' }),
-      createPrompt({ count: 20, topic: 'cells', kind: 'notes' }),
+      ...QUICK_MAKE.map((q) => quickMakePrompt(q.id, true, '')),
+      ...QUICK_MAKE.map((q) => quickMakePrompt(q.id, false, 'cells')),
       recallCheckPrompt('notes', [{ id: 'card_0000000000000000', term: 'ATP', definition: 'energy', kind: 'definition', context: '', line: 0 }], 'write-up', null).system
     ];
     for (const prompt of prompts) expect(prompt).not.toMatch(/adhd/i);

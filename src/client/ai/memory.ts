@@ -15,7 +15,7 @@
  *
  * Storage is one IndexedDB-backed key (`blanklearn:memory:v1`) through
  * clientStorage, so it joins backups and cross-tab sync like every other
- * store. It holds no keys. Make with AI and grading never read it.
+ * store. It holds no keys. Recall checks and grading never read it.
  */
 
 import { useSyncExternalStore } from 'react';

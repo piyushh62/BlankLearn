@@ -12,14 +12,14 @@ test('the app uses a local OpenAI-compatible server for discovery, text, tools, 
   await page.getByRole('button', { name: 'Local server' }).click();
   await page.getByRole('textbox', { name: 'Server', exact: true }).fill(MOCK);
   await page.getByRole('button', { name: 'Load list' }).click();
-  await expect(page.getByText('21 models found.')).toBeVisible();
+  await expect(page.getByText('26 models found.')).toBeVisible();
 
   // Text creation.
   await page.getByRole('checkbox', { name: 'mock-text' }).check();
   await page.getByRole('button', { name: 'Make mock-text the default' }).click();
-  await page.goto('/#/create');
-  await page.getByLabel('What are you studying?').fill('Cells');
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await page.goto('/#/ask');
+  await page.getByLabel('Message').fill('Cells');
+  await page.getByRole('group', { name: 'Make something' }).getByRole('button', { name: 'Notes', exact: true }).click();
   await expect(page.getByText('Mock reply.', { exact: true }).first()).toBeVisible();
 
   // A tool call: Ask AI offers list_sets, the mock returns a call, and the
@@ -30,14 +30,14 @@ test('the app uses a local OpenAI-compatible server for discovery, text, tools, 
   await openAsk();
   await page.getByLabel('Message').fill('What sets do I have?');
   await page.getByRole('button', { name: 'Send' }).click();
-  await expect(page.getByText('Mock reply.', { exact: true }).first()).toBeVisible();
-
-  const seen = (await (await request.get(`${MOCK_ORIGIN}/__requests`)).json()) as Array<{
-    url: string;
-    body?: { messages?: Array<{ role?: string }> };
-  }>;
-  expect(seen.some((entry) => entry.body?.messages?.some((message) => message.role === 'tool'))).toBe(true);
-  expect(new Set(seen.map((entry) => entry.url))).toEqual(new Set(['/v1/models', '/v1/chat/completions']));
+  // Ask AI reopens the last chat, which already shows the first "Mock reply.",
+  // so wait on the server's log for the tool result rather than on the page.
+  type Seen = Array<{ url: string; body?: { messages?: Array<{ role?: string }> } }>;
+  const requests = async () => (await (await request.get(`${MOCK_ORIGIN}/__requests`)).json()) as Seen;
+  await expect
+    .poll(async () => (await requests()).some((entry) => entry.body?.messages?.some((message) => message.role === 'tool')), { timeout: 15_000 })
+    .toBe(true);
+  expect(new Set((await requests()).map((entry) => entry.url))).toEqual(new Set(['/v1/models', '/v1/chat/completions']));
 
   // 401 and 429 render as errors, not as empty or fabricated answers.
   for (const [model, status] of [

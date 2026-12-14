@@ -3,7 +3,13 @@
  * work, a refresh stays put, and a set's mode can be bookmarked.
  *
  *   #/                      new quiz (first screen)
- *   #/library               saved sets
+ *   #/study                 study hub: the five study modes for one item
+ *   #/games                 every game for one item
+ *   #/library               everything saved, plus folders
+ *   #/notes                 notes home
+ *   #/sets                  flashcard sets home
+ *   #/quizzes               quizzes home
+ *   #/presentations         presentations home
  *   #/review                due cards from every set
  *   #/dashboard             streak, daily goal and every set's standing
  *   #/folder/<id>           one folder of the library
@@ -13,9 +19,10 @@
  *   #/shared/<payload>      a set, note, quiz or presentation carried in the
  *                           link itself (see share.ts); the address is left
  *                           as typed, like "Page not found"
- *   #/ask                   Ask AI, as a full page
- *   #/create                make notes, cards and quizzes with the learner's own AI
- *                           (#/chat, its old address, lands here too)
+ *   #/ask                   Ask AI, as a full page (it also makes material:
+ *                           one-tap quick-make choices start a study pack)
+ *                           #/create (any #/create... variant) and #/chat,
+ *                           old addresses, land here too
  *   #/settings              general: theme and menu style
  *   #/settings/<section>    study, data, ai or about (#/settings/privacy, an
  *                           older address, lands on about; unknown sections on general)
@@ -41,9 +48,14 @@ export type Route =
   | { view: 'home' }
   | { view: 'notfound' }
   | { view: 'library' }
+  | { view: 'study' }
+  | { view: 'games' }
+  | { view: 'notes' }
+  | { view: 'sets' }
+  | { view: 'quizzes' }
+  | { view: 'presentations' }
   | { view: 'review' }
   | { view: 'dashboard' }
-  | { view: 'create' }
   | { view: 'ask' }
   | { view: 'folder'; folderId: string }
   | { view: 'note'; noteId: string }
@@ -63,14 +75,28 @@ export const SETTINGS_LABELS: Readonly<Record<SettingsSection, string>> = {
   about: 'About & privacy'
 };
 
-const TOP_VIEWS = ['library', 'review', 'dashboard', 'create', 'ask', 'settings'] as const;
+const TOP_VIEWS = [
+  'library',
+  'study',
+  'games',
+  'notes',
+  'sets',
+  'quizzes',
+  'presentations',
+  'review',
+  'dashboard',
+  'ask',
+  'settings'
+] as const;
 const SET_MODES: readonly Mode[] = SET_MODE_IDS;
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const top = TOP_VIEWS.find((v) => v === parts[0]);
   if (top && parts.length === 1) return { view: top };
-  if (parts[0] === 'chat' && parts.length === 1) return { view: 'create' };
+  // Old addresses: #/chat and every #/create... variant are Ask AI now.
+  if (parts[0] === 'chat' && parts.length === 1) return { view: 'ask' };
+  if (parts[0] === 'create') return { view: 'ask' };
   if (parts[0] === 'settings' && parts.length === 2) {
     const section = parts[1] === 'privacy' ? 'about' : SETTINGS_SECTIONS.find((s) => s === parts[1]);
     return { view: 'settings', section: section ?? 'general' };
@@ -101,9 +127,14 @@ export function routeHash(route: Route): string {
       // the only link it can stand for is the way out.
       return '#/';
     case 'library':
+    case 'study':
+    case 'games':
+    case 'notes':
+    case 'sets':
+    case 'quizzes':
+    case 'presentations':
     case 'review':
     case 'dashboard':
-    case 'create':
     case 'ask':
       return `#/${route.view}`;
     case 'folder':

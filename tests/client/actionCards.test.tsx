@@ -102,7 +102,6 @@ function props(tools: AppTools, confirmSaves = true) {
     onAiChange: () => {},
     onManage: () => {},
     onPrivacy: () => {},
-    onCreate: () => {},
     onCreateSet: () => {},
     onAddCards: () => {},
     onClose: () => {},
@@ -407,8 +406,9 @@ describe('assistant action cards (AI-6)', () => {
     await ask('Do things');
     await screen.findByText('That failed.');
     expect(tools.addCards).not.toHaveBeenCalled();
-    expect(screen.getByText('Use delete_set').closest('.worklog-step')?.className).toContain('is-failed');
-    expect(screen.getByText('Use add_cards').closest('.worklog-step')?.className).toContain('is-failed');
+    expect(screen.getByText('Delete set').closest('.worklog-step')?.className).toContain('is-failed');
+    expect(screen.getByText('Add cards').closest('.worklog-step')?.className).toContain('is-failed');
+    expect(screen.queryByText(/Use delete_set|Use add_cards/)).toBeNull();
     expect(toolResult(sent[1]).error).toMatch(/no tool called delete_set/);
     const failed = card(/^Failed: Create set “Big”/);
     expect(failed.className).toContain('is-failed');

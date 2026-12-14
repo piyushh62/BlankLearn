@@ -54,7 +54,7 @@ function renderBlanksPage(exercise: ComponentProps<typeof SetPage>['exercise']) 
     moveSets: () => {},
     hasAi: false,
     askAi: () => {},
-    openCreate: () => {},
+    onMakeMore: () => {},
     openSetId: null,
     ai: {},
     openMode: () => {},

@@ -21,7 +21,6 @@ function props(onClose = () => {}) {
     onAiChange: () => {},
     onManage: () => {},
     onPrivacy: () => {},
-    onCreate: () => {},
     onCreateSet: () => {},
     onAddCards: () => {},
     onClose,
@@ -80,7 +79,7 @@ describe('chat study actions', () => {
     const menu = screen.getByRole('menu', { name: 'Study actions' });
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map((i) => i.querySelector('.as-menu-label')?.textContent)).toEqual([
-      'Make a study pack', 'Make flashcards', 'Explain simply', 'Memory tricks', 'Quiz me', 'Make a quiz', 'Teach it back', 'Ask me why', 'Tutor mode', 'Mark my answer', 'Audio overview', 'Study plan', 'Attach notes', 'Tutor mode: ask, do not tell', "Don't use memory in this chat"
+      'Make a study pack', 'Make flashcards', 'Explain simply', 'Memory tricks', 'Quiz me', 'Make a quiz', 'Teach it back', 'Ask me why', 'Tutor mode', 'Mark my answer', 'Audio overview', 'Study plan', 'Attach notes', 'Make everything', 'Make flashcards', 'Make quiz', 'Make notes', 'Make presentation', 'Make memory tricks', 'Tutor mode: ask, do not tell', "Don't use memory in this chat"
     ]);
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
@@ -89,7 +88,7 @@ describe('chat study actions', () => {
     expect(document.activeElement).toBe(items[3]);
     fireEvent.keyDown(menu, { key: 'ArrowUp' });
     fireEvent.keyDown(menu, { key: 'End' });
-    expect(document.activeElement).toBe(items[14]); // End: last item, the memory toggle
+    expect(document.activeElement).toBe(items[items.length - 1]); // End: last item, the memory toggle
     fireEvent.click(items[4]!);
     expect(screen.queryByRole('menu')).toBeNull();
     expect(box().value).toBe(actionPrompt('quiz', false));
@@ -171,13 +170,14 @@ describe('chat study actions', () => {
     expect(screen.queryByRole('group', { name: '5 cards' })).toBeNull();
   });
 
-  it('keeps the empty state to one line with no suggestion buttons', async () => {
+  it('keeps the empty dock to a hint line plus the make choices', async () => {
     await act(async () => {
       render(<Assistant {...props()} />);
     });
     const hints = document.querySelectorAll('.as-empty p');
-    expect(hints).toHaveLength(1);
-    expect(hints[0]!.textContent).toBe('Ask about what you study, type / for study actions, or create a set.');
+    expect(hints).toHaveLength(2);
+    expect(hints[0]!.textContent).toBe('Ask about what you study, type / for study actions, or make something in one tap:');
+    expect(screen.getByRole('group', { name: 'Make something' })).toBeTruthy();
     expect(document.querySelector('.as-suggest')).toBeNull();
   });
 });

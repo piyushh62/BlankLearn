@@ -415,6 +415,7 @@ kbd + kbd { margin-left: 2px; }
 .nav-item:hover { color: var(--fg); background: var(--card); }
 .nav-item.is-active { color: var(--fg); background: var(--card-strong); box-shadow: inset 2px 0 0 var(--fg); }
 .rail-label { margin: 18px 10px 4px; font-size: 12px; font-weight: 600; color: var(--fg-3); }
+.rail-group-label { margin: 16px 10px 4px; font: 500 10px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-3); }
 .nav-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-chats { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .nav-chat { min-height: 32px; padding: 6px 10px; font-weight: 500; font-size: 13px; }
@@ -994,8 +995,8 @@ kbd + kbd { margin-left: 2px; }
 .set-count { margin-left: auto; white-space: nowrap; }
 .mode-grid {
   display: grid;
-  /* Nine modes fill three rows of three, so no empty cell shows the line colour. */
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Five across: study fills one row, games two, so all fourteen fit in view. */
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1px;
   margin: 8px 0 0;
   padding: 1px;
@@ -1005,8 +1006,8 @@ kbd + kbd { margin-left: 2px; }
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-height: 168px;
-  padding: 16px 18px 18px;
+  min-height: 122px;
+  padding: 12px 12px 12px;
   border: 0;
   border-radius: var(--radius);
   background: var(--stage);
@@ -1018,13 +1019,16 @@ kbd + kbd { margin-left: 2px; }
 }
 .mode-card:hover { background: var(--soft, var(--card-strong)); }
 .mode-card:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.mode-card-top { display: flex; align-items: flex-start; justify-content: space-between; padding-bottom: 22px; }
+.mode-card-top { display: flex; align-items: flex-start; justify-content: space-between; padding-bottom: 10px; }
 .mode-block { display: grid; place-items: center; width: 34px; height: 34px; background: var(--c, var(--line-strong)); color: var(--on-mode); }
 .mode-block .nav-icon { width: 18px; height: 18px; color: currentColor; }
 .mode-num { font: 500 11px/1 var(--font-mono); letter-spacing: 0.1em; color: var(--fg-3); }
-.mode-card-title { font: 500 19px/1.15 var(--font-sans); letter-spacing: -0.03em; }
+.mode-card-title { font: 600 16px/1.15 var(--font-sans); letter-spacing: -0.02em; }
 .mode-card-method { color: var(--fg-3); font: 500 10px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
-.mode-card-blurb { color: var(--fg-2); font-size: 13px; line-height: 1.45; }
+.mode-card-blurb { color: var(--fg-2); font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mode-card.is-disabled { cursor: not-allowed; }
+.mode-card.is-disabled .mode-card-title, .mode-card.is-disabled .mode-card-blurb { color: var(--fg-3); }
+.mode-card-stat.is-short { text-transform: none; letter-spacing: 0; }
 .mode-card-stat { margin-top: auto; padding-top: 8px; color: var(--fg-3); font: 500 11px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
 /* A mode's page: the way back to the set, then the mode's name. */
 .mode-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }

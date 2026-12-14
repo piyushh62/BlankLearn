@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { STATE_LABEL, type ActionRecord } from '../ai/actions';
+import { RETRIED_MESSAGE, STATE_LABEL, failureText, toolLabel, type ActionRecord } from '../ai/actions';
 import type { EditorSet } from './CardEditor';
 import ActionCard, { type Decision, type PendingWrite } from './ActionCard';
 import { useTickWhenVisible } from './useVisibleInterval';
@@ -15,6 +15,31 @@ export function formatWorkMs(ms: number): string {
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /**
+ * Whether a later call in the same turn succeeded at the same job after this
+ * failed row: the same tool and, when the failed call named its job (a title,
+ * name or topic), the same job, so a failed "Cells" set is not counted as
+ * retried by a later "Plants" set.
+ */
+export function wasRetriedLater(actions: readonly ActionRecord[], index: number): boolean {
+  const a = actions[index];
+  if (!a || a.state !== 'failed' || a.undone) return false;
+  return actions
+    .slice(index + 1)
+    .some((b) => b.tool === a.tool && b.state === 'done' && !b.undone && (a.job === undefined || b.job === a.job));
+}
+
+/** The row text a learner reads: a friendly tool name where an old record kept the raw "Use …" summary. */
+const displaySummary = (a: ActionRecord): string => (/^Use [a-z0-9_]+$/i.test(a.summary) ? toolLabel(a.tool) : a.summary);
+
+/** A failed row's plain sentence (or its retried wording) plus any technical text kept behind Details. */
+function failureDisplay(a: ActionRecord, retried: boolean): { message: string; tech?: string } {
+  const ft = failureText(a);
+  if (!retried) return ft;
+  const tech = ft.tech ?? (a.detail && a.detail !== RETRIED_MESSAGE ? a.detail : undefined);
+  return { message: RETRIED_MESSAGE, tech };
+}
+
+/**
  * The one line a finished turn folds to: how long it took, whether it
  * thought, and how many tools it used (with failures called out).
  */
@@ -26,7 +51,7 @@ export function summarizeWork(input: {
 }): string {
   const actions = input.actions ?? [];
   const tools = actions.length;
-  const failed = actions.filter((a) => a.state === 'failed').length;
+  const failed = actions.filter((a, i) => a.state === 'failed' && !wasRetriedLater(actions, i)).length;
   const stepMs = actions.reduce((sum, a) => sum + (a.ms ?? 0), 0);
   const total = input.ms ?? input.thinkingMs ?? (stepMs > 0 ? stepMs : undefined);
   const lead = total !== undefined ? `Worked for ${formatWorkMs(total)}` : input.hasThinking ? 'Thought first' : 'Worked';
@@ -114,10 +139,11 @@ export default function WorkLog({
     if (!actions.length) return;
     const last = actions[actions.length - 1];
     if (!last) return;
-    if (last.state === 'failed') setAnnounce(`${last.summary} failed`);
-    else if (last.state === 'done') setAnnounce(last.summary);
-    else if (last.state === 'proposed') setAnnounce(`${last.summary} — waiting for you`);
-    else if (last.state === 'running') setAnnounce(last.summary);
+    const label = displaySummary(last);
+    if (last.state === 'failed') setAnnounce(`${label} failed`);
+    else if (last.state === 'done') setAnnounce(label);
+    else if (last.state === 'proposed') setAnnounce(`${label} — waiting for you`);
+    else if (last.state === 'running') setAnnounce(label);
   }, [steps, actions]);
 
   const hasThinking = Boolean(thinkingText) || thinkingLive;
@@ -185,9 +211,11 @@ export default function WorkLog({
             </div>
           )}
           <ol className="worklog-steps">
-            {actions.map((a) => {
+            {actions.map((a, index) => {
               const waiting = pending?.get(a.id);
               const undo = undos?.get(a.id);
+              const retried = wasRetriedLater(actions, index);
+              const shown = a.state === 'failed' ? failureDisplay(a, retried) : null;
               const duration =
                 a.ms !== undefined
                   ? formatWorkMs(a.ms)
@@ -198,13 +226,14 @@ export default function WorkLog({
               // reads are one compact row each.
               if (a.write) {
                 return (
-                  <li key={a.id} className={`worklog-step is-${a.undone ? 'undone' : a.state}`}>
+                  <li key={a.id} className={`worklog-step is-${a.undone ? 'undone' : a.state}${retried ? ' is-retried' : ''}`}>
                     <span className="worklog-step-write">
                       <span className="worklog-step-card">
                         <ActionCard
                           action={a}
                           pending={waiting}
                           sets={sets}
+                          retried={retried}
                           onDecide={onDecide ? (d) => onDecide(a.id, d) : undefined}
                           onUndo={a.state === 'done' && !a.undone && undo && onUndo ? () => onUndo(a.id) : undefined}
                         />
@@ -215,14 +244,26 @@ export default function WorkLog({
                 );
               }
               return (
-                <li key={a.id} className={`worklog-step is-${a.undone ? 'undone' : a.state}`}>
+                <li key={a.id} className={`worklog-step is-${a.undone ? 'undone' : a.state}${retried ? ' is-retried' : ''}`}>
                   <span className="worklog-step-row">
                     <span className={`worklog-step-glyph${a.state === 'running' && !a.undone ? ' is-running' : ''}`} aria-hidden="true">
                       {statusGlyph(a)}
                     </span>
                     <span className="worklog-step-main">
-                      <span className="worklog-step-summary">{a.summary}</span>
-                      {a.detail && <span className="worklog-step-detail">{a.detail}</span>}
+                      <span className="worklog-step-summary">{displaySummary(a)}</span>
+                      {shown ? (
+                        <>
+                          {shown.message && <span className="worklog-step-detail">{shown.message}</span>}
+                          {shown.tech && (
+                            <details className="worklog-tech">
+                              <summary>Details</summary>
+                              <p>{shown.tech}</p>
+                            </details>
+                          )}
+                        </>
+                      ) : (
+                        a.detail && <span className="worklog-step-detail">{a.detail}</span>
+                      )}
                     </span>
                     <span className="sr-only">{a.undone ? 'Undone' : STATE_LABEL[a.state]}</span>
                     {duration && <span className="worklog-step-ms">{duration}</span>}

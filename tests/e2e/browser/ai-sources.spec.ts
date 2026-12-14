@@ -48,55 +48,49 @@ async function setup(page: Page, modelId: string): Promise<void> {
   await page.evaluate(async (origin) => {
     await fetch(`${origin}/__reset`, { method: 'POST' });
   }, MOCK_ORIGIN);
-  await page.goto('/#/create');
+  await page.goto('/#/ask');
 }
 
 async function openAttach(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Attach files' }).click();
+  await page.getByRole('button', { name: 'Attach materials' }).click();
   await expect(page.getByText('Photos & scans')).toBeVisible();
 }
 
-async function ensurePart(page: Page, label: string): Promise<void> {
-  const box = page.getByLabel(label);
-  if (!(await box.isChecked())) await box.check();
+/** Send the quick-make Everything request now the source is attached. */
+async function makeEverything(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Everything' }).click();
 }
 
-test('photo becomes notes, cards and a quiz in one Make, and saves', async ({ page }) => {
+test('photo becomes notes, cards and a quiz in one Ask AI make, and saves', async ({ page }) => {
   await setup(page, 'mock-vision-create');
   await openAttach(page);
-  await page.locator('input[type="file"][accept*="image"]').setInputFiles({ name: 'cells.png', mimeType: 'image/png', buffer: PNG_1X1 });
+  await page.getByRole('region', { name: 'Photos and scanned PDFs' }).locator('input[type="file"]').setInputFiles({ name: 'cells.png', mimeType: 'image/png', buffer: PNG_1X1 });
   await expect(page.getByText('Photo: cells.png')).toBeVisible({ timeout: 15_000 });
 
-  await ensurePart(page, 'Notes');
-  await ensurePart(page, 'Flashcards');
-  await ensurePart(page, 'Quiz');
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await makeEverything(page);
 
-  await expect(page.getByRole('region', { name: 'Notes' })).toContainText('makes ATP', { timeout: 20_000 });
-  await expect(page.getByRole('region', { name: 'Flashcards' })).toContainText('1 card');
-  await expect(page.getByRole('region', { name: 'Quiz' })).toContainText('What makes ATP?');
+  await expect(page.getByText('makes ATP').first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('group', { name: '1 card' })).toBeVisible();
+  await expect(page.getByText('What makes ATP?').first()).toBeVisible();
 
   const lastChat = (await mockRequests(page)).filter((r) => r.url === '/v1/chat/completions').at(-1);
   expect(lastChat?.body).toContain('image_url');
 
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  // The Make screen stays put and links to each saved item.
-  const saved = page.getByLabel('Saved items');
-  await expect(saved.getByRole('link', { name: 'Open notes' })).toBeVisible({ timeout: 15_000 });
-  await expect(saved.getByRole('link', { name: 'Open flashcards' })).toBeVisible();
-  await expect(saved.getByRole('link', { name: 'Open quiz' })).toBeVisible();
-  await expect(saved.getByRole('link', { name: 'Open transcript' })).toHaveCount(0);
+  // The cards save from the chat preview, through the editor.
+  await page.getByRole('button', { name: 'Save to a set' }).click();
+  await page.getByRole('button', { name: /Save 1 card/ }).click();
+  await expect(page.getByText(/saved/i).first()).toBeVisible({ timeout: 15_000 });
 });
 
 test('a model that cannot take pictures is refused before anything is sent', async ({ page }) => {
   await setup(page, 'mock-text');
   await openAttach(page);
-  await page.locator('input[type="file"][accept*="image"]').setInputFiles({ name: 'cells.png', mimeType: 'image/png', buffer: PNG_1X1 });
+  await page.getByRole('region', { name: 'Photos and scanned PDFs' }).locator('input[type="file"]').setInputFiles({ name: 'cells.png', mimeType: 'image/png', buffer: PNG_1X1 });
   await expect(page.getByText('Photo: cells.png')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/can’t take pictures/).first()).toBeVisible();
 
   const before = await chatCount(page);
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await makeEverything(page);
   await expect(page.getByRole('alert')).toContainText('mock-text can’t take pictures, so nothing was sent');
   expect(await chatCount(page)).toBe(before);
 });
@@ -110,7 +104,7 @@ test('a YouTube link is refused plainly for a model without video, with no reque
   await expect(page.getByText(/paste the video’s transcript/).first()).toBeVisible();
 
   const before = await chatCount(page);
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await makeEverything(page);
   await expect(page.getByRole('alert')).toContainText('can’t take a YouTube link, so nothing was sent');
   await expect(page.getByRole('alert')).toContainText('paste the video’s transcript instead');
   expect(await chatCount(page)).toBe(before);
@@ -123,13 +117,10 @@ test('YouTube link goes to a Gemini model as a video part, with a transcript not
   await page.getByRole('button', { name: 'Add link' }).click();
   await expect(page.getByText(/YouTube:/).first()).toBeVisible();
 
-  await ensurePart(page, 'Notes');
-  await ensurePart(page, 'Flashcards');
-  await ensurePart(page, 'Quiz');
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await makeEverything(page);
 
-  await expect(page.getByRole('region', { name: 'Transcript' })).toContainText('Ribosomes make proteins', { timeout: 20_000 });
-  await expect(page.getByRole('region', { name: 'Notes' })).toContainText('makes ATP');
+  await expect(page.getByText('Ribosomes make proteins').first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('makes ATP').first()).toBeVisible();
   const lastChat = (await mockRequests(page)).filter((r) => r.url === '/v1/chat/completions').at(-1);
   expect(lastChat?.body).toContain('video_url');
   expect(lastChat?.body).toContain('abc123XYZ_-');
@@ -138,26 +129,24 @@ test('YouTube link goes to a Gemini model as a video part, with a transcript not
 test('a microphone recording becomes a transcript note plus notes, cards and a quiz', async ({ page }) => {
   await setup(page, 'mock-omni-create');
   await openAttach(page);
-  await page.getByRole('button', { name: 'Record audio' }).click();
+  await page.getByRole('region', { name: 'Audio' }).getByRole('button', { name: 'Record audio' }).click();
   await expect(page.getByRole('button', { name: 'Stop and attach' })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(1_500);
   await page.getByRole('button', { name: 'Stop and attach' }).click();
   await expect(page.getByText(/Audio: Recording/).first()).toBeVisible({ timeout: 20_000 });
 
-  await ensurePart(page, 'Notes');
-  await ensurePart(page, 'Flashcards');
-  await ensurePart(page, 'Quiz');
-  await page.getByRole('button', { name: 'Make', exact: true }).click();
+  await makeEverything(page);
 
-  await expect(page.getByRole('region', { name: 'Transcript' })).toContainText('Ribosomes make proteins', { timeout: 25_000 });
-  await expect(page.getByRole('region', { name: 'Notes' })).toContainText('makes ATP');
+  await expect(page.getByText('Ribosomes make proteins').first()).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText('makes ATP').first()).toBeVisible();
   const lastChat = (await mockRequests(page)).filter((r) => r.url === '/v1/chat/completions').at(-1);
   expect(lastChat?.body).toContain('input_audio');
 
-  // The transcript saves as its own note, linked beside the study notes.
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  const saved = page.getByLabel('Saved items');
-  await expect(saved.getByRole('link', { name: 'Open notes' })).toBeVisible({ timeout: 15_000 });
-  await saved.getByRole('link', { name: 'Open transcript' }).click();
-  await expect(page.getByText('Ribosomes make proteins').first()).toBeVisible();
+  // The reply (transcript included) saves as a note from the chat.
+  await page.getByRole('button', { name: 'Save as note' }).click();
+  await expect(page.getByText(/saved/i).first()).toBeVisible({ timeout: 15_000 });
+  await page.goto('/#/library');
+  await expect(page.getByRole('region', { name: 'Library' })).toBeVisible();
+  await page.getByRole('region', { name: 'Library' }).getByRole('button', { name: /Untitled note/ }).first().click();
+  await expect(page.getByLabel('Note body')).toHaveValue(/Ribosomes make proteins/, { timeout: 15_000 });
 });

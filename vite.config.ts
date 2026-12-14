@@ -150,8 +150,32 @@ function workerEntityDecoderAlias(): Plugin {
   };
 }
 
+/**
+ * Automated browser runs must never make a sound on the machine running them:
+ * headless Chromium's --mute-audio silences media and Web Audio, but not
+ * speechSynthesis, which macOS speaks itself. With BLANKLEARN_SILENT=1 (the
+ * Playwright web server sets it) the dev page stubs speak() and cancel()
+ * before the app loads, leaving alone a stub a test already installed (tests
+ * that record speak() calls).
+ */
+function silentBrowser(): Plugin {
+  const script = `(() => {
+  const native = (f) => typeof f === 'function' && /\\[native code\\]/.test(Function.prototype.toString.call(f));
+  const s = window.speechSynthesis;
+  if (s) {
+    if (native(s.speak)) s.speak = function () {};
+    if (native(s.cancel)) s.cancel = function () {};
+  }
+})();`;
+  return {
+    name: 'blanklearn-silent-browser',
+    apply: 'serve',
+    transformIndexHtml: () => (process.env.BLANKLEARN_SILENT === '1' ? [{ tag: 'script', children: script, injectTo: 'head-prepend' }] : [])
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), precacheManifest()],
+  plugins: [react(), precacheManifest(), silentBrowser()],
   worker: {
     plugins: () => [workerEntityDecoderAlias()]
   },

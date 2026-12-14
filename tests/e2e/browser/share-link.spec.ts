@@ -66,7 +66,7 @@ test('shares a set by link; a fresh context previews, saves a copy and studies i
   await visitor.waitForURL(new RegExp(`#/set/(?!${SEED.setId})[a-z0-9]{6,24}$`));
   expect(visitor.url()).not.toContain(SEED.setId);
   await expect(visitor.getByText(/3 cards/)).toBeVisible();
-  await visitor.getByRole('button', { name: /Flashcards/ }).click();
+  await visitor.getByRole('main').getByRole('button', { name: /^Flashcards/ }).click();
   await expect(visitor.getByRole('region', { name: 'Flashcards' })).toBeVisible();
   await expect(visitor.getByText('Chlorophyll').first()).toBeVisible();
 

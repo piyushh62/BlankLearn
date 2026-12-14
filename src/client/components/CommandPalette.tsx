@@ -24,15 +24,30 @@ const fold = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-/** Commands containing every typed word (in label, group or keywords), in their given order. */
+/**
+ * Commands containing every typed word (in label, group or keywords). Labels
+ * that match the query come first (exact, then starting with it, then holding
+ * every word), so "Play Memory" picks that command over Games, whose keywords
+ * also mention memory. Ties keep their given order.
+ */
 export function filterCommands(commands: readonly Command[], query: string): Command[] {
-  const words = fold(query).trim().split(/\s+/).filter(Boolean);
+  const phrase = fold(query).trim().replace(/\s+/g, ' ');
+  const words = phrase.split(' ').filter(Boolean);
+  const rank = (label: string) => {
+    if (!phrase) return 3;
+    if (label === phrase) return 0;
+    if (label.startsWith(phrase)) return 1;
+    return words.every((w) => label.includes(w)) ? 2 : 3;
+  };
   return commands
     .filter((c) => {
       if (c.typed && !words.length) return false;
       const text = fold(`${c.label} ${c.group} ${c.keywords ?? ''}`);
       return words.every((w) => text.includes(w));
     })
+    .map((c, index) => ({ c, index, rank: rank(fold(c.label)) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ c }) => c)
     .slice(0, MAX_ROWS);
 }
 

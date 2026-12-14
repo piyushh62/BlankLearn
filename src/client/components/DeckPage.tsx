@@ -5,6 +5,9 @@ import type { AskContext } from '../ai/ask';
 import type { ToastValue } from './Toast';
 import EmptyState from './EmptyState';
 import FolderPicker from './FolderPicker';
+import { StudyChips } from './StudyStrip';
+import { deckToCards } from '../studyNav';
+import type { StudyModeId } from '../modes';
 import VisualBlock from './visuals/VisualBlock';
 import { VisualHostContext, type VisualHost } from './visuals/context';
 import '../styles/deck.css';
@@ -19,8 +22,10 @@ type Props = {
   onBack: () => void;
   onDeleted: (deck: Deck) => void;
   onAsk?: (question: string, context?: AskContext) => void;
-  /** Open Make with AI with this presentation as the source. Always offered: without a connection the form shows how to connect one. */
-  onMakeWithAi?: (deck: Deck) => void;
+  /** Open Ask AI with this presentation attached and the make choices up. Always offered: without a connection the connect form shows. */
+  onAskMake?: (deck: Deck) => void;
+  /** Study these slides as flashcards (making or reusing the set); absent without the Study strip. */
+  onStudyDeck?: (deck: Deck, mode: StudyModeId) => void;
   showToast: (t: ToastValue) => void;
   /** A deck just started blank opens already editing. */
   startEditing?: boolean;
@@ -49,7 +54,7 @@ const deckContext = (deck: Deck): AskContext => ({
  * printed by the slides view), its title, theme and folder, and a way to
  * ask the AI for a better version, which comes back as a new deck.
  */
-export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onMakeWithAi, showToast, startEditing = false }: Props) {
+export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onAskMake, onStudyDeck, showToast, startEditing = false }: Props) {
   const decks = deckStore.useAll();
   const deck = decks.find((d) => d.id === deckId) ?? null;
   const [titleDraft, setTitleDraft] = useState(() => deckStore.get(deckId)?.title ?? '');
@@ -204,6 +209,16 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onMakeWithA
           </Suspense>
         ) : (
           <>
+
+            {onStudyDeck && (
+              <div className="study-strip">
+                <div className="study-strip-head">
+                  <h2 className="study-strip-title">Study these slides</h2>
+                  <span className="meta">As flashcards — the first tap makes the set</span>
+                </div>
+                <StudyChips cards={deckToCards(deck)} label="Study these slides as flashcards" onOpen={(mode) => onStudyDeck(deck, mode)} />
+              </div>
+            )}
             <div className="deck-stage">
               <VisualBlock kind="slides" source={source} writing={false} />
             </div>
@@ -215,9 +230,14 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onMakeWithA
               <button type="button" className="btn btn-outline" disabled={exporting} onClick={downloadPptx}>
                 {exporting ? 'Making PowerPoint…' : 'Download PowerPoint'}
               </button>
-              {onMakeWithAi && (
-                <button type="button" className="btn btn-outline" onClick={() => onMakeWithAi(deck)}>
-                  Make with AI
+              {onAskMake && (
+                <button type="button" className="btn btn-outline" onClick={() => onAskMake(deck)}>
+                  Ask AI
+                </button>
+              )}
+              {onStudyDeck && (
+                <button type="button" className="btn btn-outline" onClick={() => onStudyDeck(deck, 'flashcards')}>
+                  Study these slides
                 </button>
               )}
               <button type="button" className="btn btn-outline" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
@@ -247,6 +267,7 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onMakeWithA
                 </>
               )}
             </div>
+
 
             {shareOpen && (
               <Suspense fallback={null}>
