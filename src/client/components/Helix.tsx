@@ -377,13 +377,13 @@ export default function Helix({ cards, best, onAnswered, onFinish, onRoundDone, 
     const unrepairedCards = final ? final.unrepaired.map((id) => byId.get(id)).filter((c): c is StudyCard => Boolean(c)) : [];
     const accuracy = final && final.total > 0 ? Math.round((final.correctFirst / final.total) * 100) : 0;
     return (
-      <section className={`game-intro card sheet helix-intro${calm ? ' is-calm' : ''}`} aria-labelledby="helix-heading">
+      <section className={`game-intro card sheet helix-intro${calm ? ' is-calm' : ''}`} aria-label="Helix">
         {final ? (
           <>
             <p className="display-num" role="status">
               {final.score}
             </p>
-            <h3 id="helix-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best score.' : `Best: ${best ?? final.score}`}
             </h3>
             <p className="meta">
@@ -409,8 +409,8 @@ export default function Helix({ cards, best, onAnswered, onFinish, onRoundDone, 
           </>
         ) : (
           <>
-            <h3 id="helix-heading" className="card-title">
-              Helix
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               You are replicating a DNA strand. Read each definition, type the term, and press Enter — every right answer zips a new base pair

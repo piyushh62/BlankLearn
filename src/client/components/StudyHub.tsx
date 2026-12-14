@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { modeShortfall } from '../games';
 import { GAME_MODE_IDS, STUDY_MODE_IDS, type StudyModeId } from '../modes';
 import { noteStore, type Note } from '../notes';
 import { dueCount } from '../progress';
@@ -7,8 +8,8 @@ import type { Quiz } from '../quizzes';
 import { quizStore } from '../quizzes';
 import type { RecentQuiz } from '../recent';
 import { pickDefaultSetId } from '../studyNav';
-import { MODES } from './StudySet';
-import { StudyChips, StudyItemChooser, StudyModeCards, useItemCards, type StudyItemChoice } from './StudyStrip';
+import ModeTiles from './ModeTiles';
+import { StudyItemChooser, useItemCards, type StudyItemChoice } from './StudyStrip';
 
 /**
  * Which item the hubs study: the learner's pick while it still exists, else
@@ -101,7 +102,7 @@ export default function StudyHub(props: Props) {
             {props.totalDue > 0 ? 'Spaced review across every set, hardest first.' : 'New and mastered cards come back here when they are due.'}
           </span>
         </p>
-        <button type="button" className="btn btn-primary" onClick={props.onGoReview}>
+        <button type="button" className={`btn ${props.totalDue > 0 ? 'btn-primary' : 'btn-outline'}`} onClick={props.onGoReview}>
           Review due cards
         </button>
       </div>
@@ -109,7 +110,7 @@ export default function StudyHub(props: Props) {
       {empty ? (
         <>
           <p className="meta">Nothing to study yet. Make something first, then every way in opens on it.</p>
-          <StudyModeCards cards={[]} modes={STUDY_MODE_IDS} onOpen={open} unavailable="Add a set, note or quiz first" label="Study modes" />
+          <ModeTiles kind="study" onOpen={open} stateOf={() => ({ shortfall: 'Add a set, note or quiz first' })} />
           <div className="study-empty-start">
             <button type="button" className="btn btn-primary" onClick={props.onTrySample}>
               Try the sample
@@ -125,16 +126,13 @@ export default function StudyHub(props: Props) {
       ) : (
         <>
           <StudyItemChooser sets={props.sets} notes={notes} quizzes={quizzes} value={choice} onChange={setChoice} />
-          <h2 className="study-section-title">Study modes</h2>
-          <StudyModeCards cards={cards} modes={STUDY_MODE_IDS} onOpen={open} statOf={statOf} label="Study modes" />
-          <h2 className="study-section-title">Or play a game</h2>
-          <StudyChips cards={cards} modes={GAME_MODE_IDS} onOpen={open} label="Games" />
+          <ModeTiles kind="study" onOpen={open} stateOf={(mode) => ({ shortfall: cards === null ? 'Loading cards…' : modeShortfall(mode, cards), stat: statOf(mode) })} />
         </>
       )}
 
       <div className="study-link-row">
         <button type="button" className="btn btn-link" onClick={props.onGoGames}>
-          All {MODES.filter((mode) => mode.kind === 'game').length} games, with your best scores
+          All {GAME_MODE_IDS.length} games, with your best scores
         </button>
       </div>
     </section>

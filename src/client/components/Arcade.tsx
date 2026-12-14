@@ -275,13 +275,13 @@ export default function Arcade({
 
   if (phase === 'ready' || phase === 'done') {
     return (
-      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-labelledby="arcade-heading">
+      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="Arcade">
         {final ? (
           <>
             <p className="display-num" role="status">
               {final.score}
             </p>
-            <h3 id="arcade-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best score.' : `Best: ${best ?? final.score}`}
             </h3>
             <p className="meta">
@@ -290,8 +290,8 @@ export default function Arcade({
           </>
         ) : (
           <>
-            <h3 id="arcade-heading" className="card-title">
-              Arcade
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               A term drops toward four answers — pick its definition before it lands. Faster answers score more. A wrong pick or a timeout sends the card to Review.

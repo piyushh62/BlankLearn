@@ -14,6 +14,8 @@ import NavIcon from './NavIcon';
 import ProgressPanel from './ProgressPanel';
 import type { OnAsk } from '../ai/ask';
 import type { AiSettings } from '../ai/connections';
+import { MODES, MODE_COLOR, modeLabel } from '../modeInfo';
+import ModeTiles from './ModeTiles';
 import { formatTenths, isScoredGame, type ScoredGameId, type StudyModeId } from '../modes';
 import type { ModeCard } from '../games';
 
@@ -44,49 +46,7 @@ const SCORED_GAME_SCREENS: Record<ScoredGameId, typeof Bonds> = { bonds: Bonds, 
 /** A set's home (overview) or one of its study modes, each on its own page. */
 export type Mode = 'overview' | StudyModeId;
 export type { StudyModeId };
-/**
- * The study modes, each named with the learning method it uses. Spaced review
- * (the Review screen) schedules what every mode records.
- */
-export const MODES: ReadonlyArray<{ id: StudyModeId; label: string; blurb: string; method: string; why: string; kind: 'study' | 'game' }> = [
-  { id: 'blanks', label: 'Fill in blanks', blurb: 'Type the missing words in your own notes.', method: 'Cloze deletion', why: 'Recalling a word in its own sentence ties it to the context you will need it in.', kind: 'study' },
-  { id: 'flashcards', label: 'Flashcards', blurb: 'Flip cards and sort what you know.', method: 'Active recall', why: 'Answering before you flip is what makes a memory stick, more than rereading.', kind: 'study' },
-  { id: 'learn', label: 'Learn', blurb: 'Short rounds until every card is mastered.', method: 'Mastery learning', why: 'Cards move from multiple choice to typed answers, and missed ones come back until you get them.', kind: 'study' },
-  { id: 'test', label: 'Test', blurb: 'A practice test, graded at the end.', method: 'Retrieval practice', why: 'Mixed question types under test conditions show what you actually know.', kind: 'study' },
-  { id: 'recall', label: 'Recall', blurb: 'Write all you remember, then see what you left out.', method: 'Free recall', why: 'Pulling everything from memory with no cues is the hardest and most durable kind of practice.', kind: 'study' },
-  { id: 'match', label: 'Match', blurb: 'Pair terms and definitions against the clock.', method: 'Speed drill', why: 'Fast pairing builds quick, automatic links between a term and its meaning.', kind: 'game' },
-  { id: 'memory', label: 'Memory', blurb: 'Flip face-down tiles to find each pair.', method: 'Concentration', why: 'Hunting for a pair you cannot see yet makes you hold term and meaning together in mind.', kind: 'game' },
-  { id: 'arcade', label: 'Arcade', blurb: 'Pick the right answer before it lands.', method: 'Timed drill', why: 'Answering under a gentle clock turns slow recognition into quick recall.', kind: 'game' },
-  { id: 'blocks', label: 'Blocks', blurb: 'Right answers earn pieces. Clear lines to score.', method: 'Block puzzle', why: 'Earning each piece keeps you answering, and placing it well keeps the pressure on.', kind: 'game' },
-  { id: 'bonds', label: 'Bond Lab', blurb: 'Snap matching pieces into bonds, then survive the heat.', method: 'Pairing under stress', why: 'Weak interactions — hydrogen bonds, hydrophobic contacts, salt bridges — break as the heat rises, so hesitant pairs come straight back until they hold; disulfide bridges survive the heat.', kind: 'game' },
-  { id: 'crossword', label: 'Crossword', blurb: 'Fill the grid from the definitions.', method: 'Cued recall', why: 'Spelling each term into crossing letters makes you produce it exactly, not just recognise it.', kind: 'game' },
-  { id: 'helix', label: 'Helix', blurb: 'Type each term to add a base pair to the strand.', method: 'Typed recall', why: 'Producing the answer from the definition alone is harder than picking it, and that effort is what makes it last.', kind: 'game' },
-  { id: 'truefalse', label: 'True or false', blurb: 'Is this the right match? Decide fast.', method: 'Rapid verification', why: 'Judging near-misses quickly sharpens the line between terms you tend to confuse.', kind: 'game' },
-  { id: 'assemble', label: 'Assemble', blurb: 'Rebuild the term from scrambled pieces.', method: 'Reconstruction', why: 'Putting a term, formula or phrase back together piece by piece makes you notice its exact parts.', kind: 'game' }
-];
-/** The set home lists study modes first, then games, each under a heading. */
-const MODE_GROUPS = [
-  { kind: 'study', title: 'Study', label: 'Study modes', modes: MODES.filter((m) => m.kind === 'study') },
-  { kind: 'game', title: 'Games', label: 'Games', modes: MODES.filter((m) => m.kind === 'game') }
-] as const;
-/** One colour per mode, the same as on the project page (styles.css .c-*). */
-export const MODE_COLOR: Record<StudyModeId, string> = {
-  blanks: 'c-lime',
-  flashcards: 'c-cobalt',
-  learn: 'c-violet',
-  test: 'c-mint',
-  match: 'c-amber',
-  memory: 'c-sky',
-  arcade: 'c-rose',
-  blocks: 'c-teal',
-  recall: 'c-coral',
-  bonds: 'c-mint',
-  crossword: 'c-violet',
-  helix: 'c-lime',
-  truefalse: 'c-coral',
-  assemble: 'c-amber'
-};
-export const modeLabel = (mode: Mode): string => (mode === 'overview' ? 'Overview' : MODES.find((m) => m.id === mode)?.label ?? 'Overview');
+export { MODES, MODE_COLOR, modeLabel };
 
 export type StudySetState = {
   setId: string | null;
@@ -362,22 +322,22 @@ function modeStat(id: StudyModeId, study: StudySetState, blanks: { answered: num
     case 'learn':
       return n ? `${Object.entries(progress.mastery).filter(([id, level]) => level === 3 && cards?.some((c) => c.id === id)).length} of ${n} mastered` : null;
     case 'test':
-      return progress.testBest === null ? 'not taken yet' : `best ${progress.testBest}%`;
+      return progress.testBest === null ? null : `best ${progress.testBest}%`;
     case 'match':
-      return progress.matchBest === null ? 'not played yet' : `best ${formatTenths(progress.matchBest)}`;
+      return progress.matchBest === null ? null : `best ${formatTenths(progress.matchBest)}`;
     case 'memory':
-      return progress.memoryBest == null ? 'not played yet' : `best ${formatTenths(progress.memoryBest)}`;
+      return progress.memoryBest == null ? null : `best ${formatTenths(progress.memoryBest)}`;
     case 'arcade':
-      return progress.arcadeBest == null ? 'not played yet' : `best ${progress.arcadeBest}`;
+      return progress.arcadeBest == null ? null : `best ${progress.arcadeBest}`;
     case 'blocks':
-      return progress.blocksBest == null ? 'not played yet' : `best ${progress.blocksBest}`;
+      return progress.blocksBest == null ? null : `best ${progress.blocksBest}`;
     case 'recall': {
       const best = recallBest(progress);
-      return best === null ? 'not tried yet' : `best ${best}%`;
+      return best === null ? null : `best ${best}%`;
     }
     default: {
       const best = progress.gameBest?.[id];
-      return best === undefined ? 'not played yet' : `best ${best}`;
+      return best === undefined ? null : `best ${best}`;
     }
   }
 }
@@ -409,44 +369,20 @@ export function ModeGrid({ study, blanks, onOpen, onReview, exam, onExamChange, 
           {truncationNotice}
         </p>
       )}
-      {MODE_GROUPS.map((group) => (
-        <section key={group.kind} className="mode-group" aria-labelledby={`mode-group-${group.kind}`}>
-          <h2 className="mode-group-title" id={`mode-group-${group.kind}`}>
-            {group.title}
+      {(['study', 'game'] as const).map((kind) => (
+        <section key={kind} className="mode-group" aria-labelledby={`mode-group-${kind}`}>
+          <h2 className="mode-group-title" id={`mode-group-${kind}`}>
+            {kind === 'study' ? 'Study' : 'Games'}
           </h2>
-          <nav className="mode-grid" aria-label={group.label}>
-            {group.modes.map((m) => {
-              const stat = m.id === 'blanks' || cards ? modeStat(m.id, study, blanks) : null;
-              const shortfall = cards && shortfallOf ? shortfallOf(m.id, cards) : null;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={`mode-card ${MODE_COLOR[m.id]}${shortfall ? ' is-disabled' : ''}`}
-                  disabled={shortfall !== null}
-                  aria-label={shortfall ? `${m.label}: ${shortfall}` : undefined}
-                  onClick={() => onOpen(m.id)}
-                >
-                  <span className="mode-card-top" aria-hidden="true">
-                    <span className="mode-block">
-                      <NavIcon name={m.id} />
-                    </span>
-                    <span className="mode-num">{String(MODES.indexOf(m) + 1).padStart(2, '0')}</span>
-                  </span>
-                  <span className="mode-card-title">{m.label}</span>
-                  <span className="mode-card-method" title={m.why}>
-                    {m.method}
-                  </span>
-                  <span className="mode-card-blurb">{m.id !== 'blanks' && noCards ? 'Needs cards first.' : m.blurb}</span>
-                  {shortfall ? (
-                    <span className="mode-card-stat is-short">{shortfall}</span>
-                  ) : (
-                    stat && <span className="mode-card-stat">{stat}</span>
-                  )}
-                </button>
-              );
+          <ModeTiles
+            kind={kind}
+            onOpen={onOpen}
+            stateOf={(id) => ({
+              shortfall: cards && shortfallOf ? shortfallOf(id, cards) : null,
+              blurb: id !== 'blanks' && noCards ? 'Needs cards first.' : undefined,
+              stat: id === 'blanks' || cards ? modeStat(id, study, blanks) : null
             })}
-          </nav>
+          />
         </section>
       ))}
       {cards && cards.length > 0 && (

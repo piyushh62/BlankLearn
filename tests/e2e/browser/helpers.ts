@@ -100,10 +100,34 @@ export async function createFolderInLibrary(page: Page, name: string): Promise<v
   await expect(page.getByText(`Created folder ${name}.`)).toBeVisible();
 }
 
-/** Move one library row into a folder with its Move control, and see the toast. */
+/** Open an item's ⋯ menu and pick one entry. */
+export async function pickMore(page: Page, title: string, item: string): Promise<void> {
+  await page.getByRole('button', { name: `More for ${title}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+
+/** A written note opens formatted; switch to its Markdown source and return the text box. */
+export async function noteSource(page: Page): Promise<Locator> {
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Write' }).click();
+  return page.getByLabel('Note body');
+}
+
+/** Open a Study or Games menu by its accessible name and pick a mode. */
+export async function pickMode(page: Page, menu: string, mode: string): Promise<void> {
+  await page.getByRole('button', { name: menu, exact: true }).click();
+  await page.getByRole('menuitem', { name: mode, exact: true }).click();
+}
+
+/** Open an item page's "Ask AI" menu and pick one entry. */
+export async function pickAsk(page: Page, item: string): Promise<void> {
+  await page.getByRole('main').getByRole('button', { name: /^Ask AI about this/ }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+/** Move one library row into a folder from its ⋯ menu, and see the toast. */
 export async function moveRowToFolder(page: Page, title: string, folderName: string): Promise<void> {
   const library = libraryRegion(page);
-  await library.getByRole('button', { name: `Move ${title} to folder` }).click();
+  await pickMore(page, title, `Move ${title} to folder`);
   await library.getByLabel(`Folder for ${title}`).selectOption({ label: folderName });
   await expect(page.getByText(`Moved ${title} to ${folderName}.`)).toBeVisible();
 }

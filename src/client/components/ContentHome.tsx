@@ -6,12 +6,13 @@ import { dueCount, quizDueCount } from '../progress';
 import { loadProgress } from '../studyStore';
 import type { Quiz } from '../quizzes';
 import { quizStore } from '../quizzes';
-import { quizToCards } from '../studyNav';
+import { deckToCards, quizToCards } from '../studyNav';
 import type { RecentQuiz } from '../recent';
 import { LIBRARY_SORTS, readLibrarySort, sortLibrary, type LibrarySort } from '../librarySort';
 import EmptyState from './EmptyState';
-import NavIcon, { type IconName } from './NavIcon';
-import { StudyChips } from './StudyStrip';
+import ItemLead, { KIND_ICON } from './ItemRow';
+import StudyMenu from './StudyMenu';
+import { shortfallFrom } from './StudyStrip';
 import '../styles/study.css';
 
 /**
@@ -25,39 +26,27 @@ export type ContentKind = 'note' | 'set' | 'quiz' | 'deck';
 
 const KIND_META: Record<
   ContentKind,
-  { title: string; singular: string; plural: string; icon: IconName; color: string; about: string; emptyAction: string }
+  { title: string; singular: string; plural: string; about: string }
 > = {
   note: {
     title: 'Notes',
     singular: 'note', plural: 'notes',
-    icon: 'note',
-    color: 'c-amber',
-    about: 'Notes are what you write or paste in. Turn any note into a study set whenever you want to learn from it.',
-    emptyAction: 'New note'
+    about: 'Notes are what you write or paste in. Turn any note into a study set whenever you want to learn from it.'
   },
   set: {
     title: 'Flashcards',
     singular: 'set', plural: 'sets',
-    icon: 'flashcards',
-    color: 'c-cobalt',
-    about: 'A flashcard set is one topic as term-and-definition cards. Study it five ways, or drill it as a game.',
-    emptyAction: 'New set'
+    about: 'A flashcard set is one topic as term-and-definition cards. Study it five ways, or drill it as a game.'
   },
   quiz: {
     title: 'Quizzes',
     singular: 'quiz', plural: 'quizzes',
-    icon: 'test',
-    color: 'c-mint',
-    about: 'A quiz is multiple-choice questions graded at the end. Any quiz can also become flashcards to study from.',
-    emptyAction: 'New quiz'
+    about: 'A quiz is multiple-choice questions graded at the end. Any quiz can also become flashcards to study from.'
   },
   deck: {
     title: 'Presentations',
     singular: 'presentation', plural: 'presentations',
-    icon: 'slides',
-    color: 'c-violet',
-    about: 'A presentation is slides you present or edit. Study the slides as flashcards when you want them to stick.',
-    emptyAction: 'New presentation'
+    about: 'A presentation is slides you present or edit. Study the slides as flashcards when you want them to stick.'
   }
 };
 
@@ -215,21 +204,23 @@ export default function ContentHome(props: Props) {
             />
           </>
         )}
-        <label className="sort-pick">
-          <span className="meta">Sort</span>
-          <select className="model-picker" value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)}>
-            {LIBRARY_SORTS.map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {count > 1 && (
+          <label className="sort-pick">
+            <span className="meta">Sort</span>
+            <select className="model-picker" value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)}>
+              {LIBRARY_SORTS.map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {count === 0 ? (
         <EmptyState
-          icon={meta.icon}
+          icon={KIND_ICON[kind]}
           title={`No ${meta.plural} yet`}
           actions={
             <>
@@ -257,83 +248,33 @@ export default function ContentHome(props: Props) {
           </button>
         </p>
       ) : (
-        <ul className="lead-list lib-items" aria-label={meta.title}>
+        <ul className="item-list" aria-label={meta.title}>
           {kind === 'set' &&
             shownSets.map((set) => (
-              <li key={set.id} className="library-row lib-row">
-                  <button type="button" className="lead" onClick={() => props.onOpenSet(set.id)}>
-                    <span className={`lib-type-icon ${meta.color}`} aria-hidden="true">
-                      <NavIcon name={meta.icon} />
-                    </span>
-                    <span className="lead-title">{set.title}</span>
-                    <span className="lead-dots" aria-hidden="true" />
-                    <span className="lead-meta">{setMeta(set)}</span>
-                    <span className="lead-go" aria-hidden="true">
-                      Open
-                    </span>
-                  </button>
-                  <div className="content-item-chips">
-                    <StudyChips cards={[]} cardsUnknown onOpen={(mode) => props.onOpenSetMode(set.id, mode)} label={`Study ${set.title}`} />
-                  </div>
+              <li key={set.id} className="item-row">
+                <ItemLead kind="set" title={set.title} meta={setMeta(set)} go="Open" onOpen={() => props.onOpenSet(set.id)} />
+                <StudyMenu label={`Study ${set.title}`} onOpen={(mode) => props.onOpenSetMode(set.id, mode)} />
               </li>
             ))}
           {kind === 'note' &&
             shownNotes.map((note) => (
-              <li key={note.id} className="library-row lib-row">
-                  <button type="button" className="lead" onClick={() => props.onOpenNote(note.id)}>
-                    <span className={`lib-type-icon ${meta.color}`} aria-hidden="true">
-                      <NavIcon name={meta.icon} />
-                    </span>
-                    <span className="lead-title">{noteTitle(note)}</span>
-                    <span className="lead-dots" aria-hidden="true" />
-                    <span className="lead-meta">{noteMeta(note)}</span>
-                    <span className="lead-go" aria-hidden="true">
-                      Open
-                    </span>
-                  </button>
-                  <div className="content-item-chips">
-                    <StudyChips cards={[]} cardsUnknown onOpen={(mode) => props.onOpenNoteMode(note, mode)} label={`Study ${noteTitle(note)}`} />
-                  </div>
+              <li key={note.id} className="item-row">
+                <ItemLead kind="note" title={noteTitle(note)} meta={noteMeta(note)} go="Open" onOpen={() => props.onOpenNote(note.id)} />
+                <StudyMenu label={`Study ${noteTitle(note)}`} onOpen={(mode) => props.onOpenNoteMode(note, mode)} />
               </li>
             ))}
           {kind === 'quiz' &&
             shownQuizzes.map((quiz) => (
-              <li key={quiz.id} className="library-row lib-row">
-                  <button type="button" className="lead" onClick={() => props.onOpenQuiz(quiz.id)}>
-                    <span className={`lib-type-icon ${meta.color}`} aria-hidden="true">
-                      <NavIcon name={meta.icon} />
-                    </span>
-                    <span className="lead-title">{quiz.title}</span>
-                    <span className="lead-dots" aria-hidden="true" />
-                    <span className="lead-meta">{quizMeta(quiz)}</span>
-                    <span className="lead-go" aria-hidden="true">
-                      Take quiz
-                    </span>
-                  </button>
-                  <div className="content-item-chips">
-                    <StudyChips cards={quizToCards(quiz)} onOpen={(mode) => props.onOpenQuizMode(quiz, mode)} label={`Study ${quiz.title} as flashcards`} />
-                  </div>
+              <li key={quiz.id} className="item-row">
+                <ItemLead kind="quiz" title={quiz.title} meta={quizMeta(quiz)} go="Take quiz" onOpen={() => props.onOpenQuiz(quiz.id)} />
+                <StudyMenu label={`Study ${quiz.title}`} shortfallOf={shortfallFrom(() => quizToCards(quiz))} onOpen={(mode) => props.onOpenQuizMode(quiz, mode)} />
               </li>
             ))}
           {kind === 'deck' &&
             shownDecks.map((deck) => (
-              <li key={deck.id} className="library-row lib-row">
-                  <button type="button" className="lead" onClick={() => props.onOpenDeck(deck.id)}>
-                    <span className={`lib-type-icon ${meta.color}`} aria-hidden="true">
-                      <NavIcon name={meta.icon} />
-                    </span>
-                    <span className="lead-title">{deck.title}</span>
-                    <span className="lead-dots" aria-hidden="true" />
-                    <span className="lead-meta">{deckMeta(deck)}</span>
-                    <span className="lead-go" aria-hidden="true">
-                      Present
-                    </span>
-                  </button>
-                  <div className="content-item-chips">
-                    <button type="button" className="btn btn-outline" onClick={() => props.onOpenDeckMode(deck, 'flashcards')}>
-                      Study these slides
-                    </button>
-                  </div>
+              <li key={deck.id} className="item-row">
+                <ItemLead kind="deck" title={deck.title} meta={deckMeta(deck)} go="Present" onOpen={() => props.onOpenDeck(deck.id)} />
+                <StudyMenu label={`Study ${deck.title}`} shortfallOf={shortfallFrom(() => deckToCards(deck))} onOpen={(mode) => props.onOpenDeckMode(deck, mode)} />
               </li>
             ))}
         </ul>

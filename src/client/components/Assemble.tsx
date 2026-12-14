@@ -463,13 +463,13 @@ export default function Assemble({
       : [];
     const accuracy = final && final.total > 0 ? Math.round((final.correct / final.total) * 100) : 0;
     return (
-      <section className={`game-intro assemble-intro card sheet${calm ? ' is-calm' : ''}`} aria-labelledby="assemble-heading">
+      <section className={`game-intro assemble-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="Assemble">
         {final ? (
           <>
             <p className="display-num" role="status">
               {final.score}
             </p>
-            <h3 id="assemble-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best score.' : `Best: ${best ?? final.score}`}
             </h3>
             <p className="meta">
@@ -496,8 +496,8 @@ export default function Assemble({
           </>
         ) : (
           <>
-            <h3 id="assemble-heading" className="card-title">
-              Assemble
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               Read the definition, then snap the pieces of its term into the rail in the right order. Tap a placed piece to

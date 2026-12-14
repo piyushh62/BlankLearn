@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { GAME_MODE_IDS, type StudyModeId } from '../modes';
+import { modeShortfall } from '../games';
+import type { StudyModeId } from '../modes';
 import { noteStore, type Note } from '../notes';
 import { loadProgress } from '../studyStore';
 import type { Quiz } from '../quizzes';
@@ -7,7 +8,8 @@ import { quizStore } from '../quizzes';
 import type { RecentQuiz } from '../recent';
 import { bestGameLabel } from '../studyNav';
 import { useStudyChoice } from './StudyHub';
-import { StudyItemChooser, StudyModeCards, useItemCards } from './StudyStrip';
+import ModeTiles from './ModeTiles';
+import { StudyItemChooser, useItemCards } from './StudyStrip';
 
 type Props = {
   sets: readonly RecentQuiz[];
@@ -52,7 +54,7 @@ export default function GamesPage(props: Props) {
       {empty ? (
         <>
           <p className="meta">Nothing to play yet. Make a set first; every game below opens on it.</p>
-          <StudyModeCards cards={[]} modes={GAME_MODE_IDS} onOpen={open} unavailable="Add a set, note or quiz first" label="Games" />
+          <ModeTiles kind="game" onOpen={open} stateOf={() => ({ shortfall: 'Add a set, note or quiz first' })} />
           <div className="study-empty-start">
             <button type="button" className="btn btn-primary" onClick={props.onTrySample}>
               Try the sample
@@ -67,20 +69,17 @@ export default function GamesPage(props: Props) {
         </>
       ) : (
         <>
-          <StudyItemChooser sets={props.sets} notes={notes} quizzes={quizzes} value={choice} onChange={setChoice} id="games-item" />
-          <h2 className="study-section-title">Games</h2>
-          <StudyModeCards
-            cards={cards}
-            modes={GAME_MODE_IDS}
+          <StudyItemChooser sets={props.sets} notes={notes} quizzes={quizzes} value={choice} onChange={setChoice} id="games-item" label="Playing with" />
+          <ModeTiles
+            kind="game"
             onOpen={open}
-            statOf={(mode) => bestGameLabel(mode, progresses)}
-            label="Games"
+            stateOf={(mode) => ({ shortfall: cards === null ? 'Loading cards…' : modeShortfall(mode, cards), stat: bestGameLabel(mode, progresses) })}
           />
         </>
       )}
       <div className="study-link-row">
         <button type="button" className="btn btn-link" onClick={props.onGoStudy}>
-          Back to studying — Study
+          Back to studying
         </button>
       </div>
     </section>

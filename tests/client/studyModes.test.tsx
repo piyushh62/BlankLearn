@@ -18,6 +18,7 @@ import { applyCardEdits, droppedEditCounts, extractCards } from '../../src/core/
 import { buildTest, checkLearnAnswer, gradeTest, learnRound } from '../../src/core/study';
 import { makeGenerateResponse, makeGradeResponse } from './fixtures';
 import { occlusionMarkdown, saveMedia } from '../../src/client/media';
+import { pickMore } from './moreMenu';
 
 /** Saved notes (the sample itself is never saved). */
 const NOTES = `${SAMPLE_MARKDOWN}\n`;
@@ -149,9 +150,8 @@ describe('study set page', () => {
     expect(await screen.findByText(new RegExp(`${CARDS.length} cards`))).toBeTruthy();
     const modes = within(screen.getByRole('navigation', { name: 'Study modes' })).getAllByRole('button');
     expect(modes.map((m) => m.querySelector('.mode-card-title')?.textContent)).toEqual(['Fill in blanks', 'Flashcards', 'Learn', 'Test', 'Recall']);
-    expect(modes.map((m) => m.querySelector('.mode-card-method')?.textContent)).toEqual(['Cloze deletion', 'Active recall', 'Mastery learning', 'Retrieval practice', 'Free recall']);
     const games = within(screen.getByRole('navigation', { name: 'Games' })).getAllByRole('button');
-    expect(games.map((m) => m.querySelector('.mode-card-title')?.textContent)).toEqual(['Match', 'Memory', 'Arcade', 'Blocks', 'Bond Lab', 'Crossword', 'Helix', 'True or false', 'Assemble']);
+    expect(games.map((m) => m.querySelector('.mode-card-title')?.textContent)).toEqual(['Match', 'Memory', 'Bond Lab', 'Arcade', 'Blocks', 'True or false', 'Crossword', 'Helix', 'Assemble']);
     // The cards and progress sit on the home, under the modes.
     expect(screen.getByRole('heading', { name: /^Cards/ })).toBeTruthy();
   });
@@ -221,6 +221,7 @@ describe('study set page', () => {
     // The front-side setting still decides definition cards; a cloze card opens on its sentence either way.
     const { rerender } = render(<Flashcards cards={[definition, cloze]} {...props} />);
     expect(document.querySelector('.flash-tag')?.textContent).toBe('term');
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     fireEvent.click(screen.getByRole('button', { name: 'Front: term' }));
     expect(screen.getByRole('button', { name: 'Front: definition' }).getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector('.flash-tag')?.textContent).toBe('definition');
@@ -357,7 +358,7 @@ describe('study set page', () => {
     );
     const id = currentSetId();
     expect(loadProgress(id).cardCount).toBe(CARDS.length);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Cellular respiration feedback' }));
+    pickMore('Cellular respiration feedback', 'Delete Cellular respiration feedback');
     expect(screen.getByText(/Nothing saved yet/)).toBeTruthy();
     expect(screen.getByText('Deleted Cellular respiration feedback.')).toBeTruthy();
     expect(loadProgress(id).cardCount).toBeNull();
@@ -366,7 +367,7 @@ describe('study set page', () => {
     expect(within(library).getByRole('button', { name: /^Cellular respiration feedback/ })).toBeTruthy();
     expect(loadProgress(id).cardCount).toBe(CARDS.length);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Cellular respiration feedback' }));
+    pickMore('Cellular respiration feedback', 'Delete Cellular respiration feedback');
     expect(screen.getByText(/Nothing saved yet/)).toBeTruthy();
   });
 });

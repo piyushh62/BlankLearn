@@ -179,13 +179,13 @@ export default function Memory({ cards, best, onFinish, random = Math.random }: 
 
   if (phase === 'ready' || phase === 'done') {
     return (
-      <section className="memory-intro card sheet" aria-labelledby="memory-heading">
+      <section className="memory-intro card sheet" aria-label="Memory">
         {final ? (
           <>
             <p className="display-num" role="status">
               {formatTenths(final.tenths)}
             </p>
-            <h3 id="memory-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best time.' : `Best: ${formatTenths(best ?? final.tenths)}`}
             </h3>
             <p className="meta">
@@ -194,8 +194,8 @@ export default function Memory({ cards, best, onFinish, random = Math.random }: 
           </>
         ) : (
           <>
-            <h3 id="memory-heading" className="card-title">
-              Memory
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               Flip two tiles at a time and find each term its definition. Tiles that do not match flip back.

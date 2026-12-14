@@ -15,7 +15,8 @@ import {
   expectNoHorizontalScroll,
   libraryRegion,
   moveRowToFolder,
-  seedLibrary
+  seedLibrary,
+  noteSource
 } from './helpers';
 
 test('make a folder, move a note, set and quiz into it, reload, then find them by search', async ({ page }) => {
@@ -70,7 +71,7 @@ test('a note reloaded mid-typing keeps its text, then makes a study set', async 
   // Reloading while still typing loses nothing already written.
   await page.reload();
   await expect(title).toHaveValue('Cell parts');
-  await expect(body).toHaveValue(firstLines);
+  await expect(await noteSource(page)).toHaveValue(firstLines);
   const noteUrl = page.url();
 
   await body.pressSequentially('- **Nucleus**: holds DNA\n- **Membrane**: controls what enters the cell\n');
@@ -109,7 +110,7 @@ test('Ask AI saves a whole pack; open its note, then undo just that save', async
   const noteCard = page.getByRole('group', { name: /^Done: Save note “Mock pack notes”/ });
   await noteCard.getByRole('link', { name: 'Open' }).click();
   await expect(page.getByLabel('Note title')).toHaveValue('Mock pack notes');
-  await expect(page.getByLabel('Note body')).toHaveValue(/Mitochondria/);
+  await expect(await noteSource(page)).toHaveValue(/Mitochondria/);
 
   // Back in the chat, Undo removes that note save (and only that save).
   await page.goto('/#/ask');

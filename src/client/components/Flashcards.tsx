@@ -62,6 +62,7 @@ export default function Flashcards({ cards, totalCards, starred, known, learning
   const speechVisible = showSpeechControls(speech);
   const [prefs, setPrefs] = useState<SpeechPrefs>(loadSpeechPrefs);
   const [mode, setMode] = useState<'cards' | 'spell'>('cards');
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [typed, setTyped] = useState('');
   const [spellResult, setSpellResult] = useState<{ correct: boolean; close?: boolean; overridden?: boolean } | null>(null);
@@ -294,79 +295,63 @@ export default function Flashcards({ cards, totalCards, starred, known, learning
           {truncationNotice}
         </p>
       )}
-      <div className="page-tools">
-        <button
-          type="button"
-          className="btn btn-link"
-          onClick={() => setTermFirst((t) => !t)}
-          aria-pressed={!termFirst}
-          title="Fill-in-the-blank cards always start on the sentence."
-        >
-          {termFirst ? 'Front: term' : 'Front: definition'}
-        </button>
+      <div className="flash-tools">
         {speechVisible && (
-          <>
-            <button type="button" className="btn btn-link" onClick={() => setMode('cards')} aria-pressed={mode === 'cards'}>
+          <span className="seg-group" role="group" aria-label="Practice">
+            <button type="button" className={`seg-item${mode === 'cards' ? ' is-on' : ''}`} onClick={() => setMode('cards')} aria-pressed={mode === 'cards'}>
               Cards
             </button>
-            <button type="button" className="btn btn-link" onClick={() => setMode('spell')} aria-pressed={mode === 'spell'}>
+            <button type="button" className={`seg-item${mode === 'spell' ? ' is-on' : ''}`} onClick={() => setMode('spell')} aria-pressed={mode === 'spell'}>
               Spell
             </button>
-          </>
+          </span>
         )}
-        <button type="button" className="btn btn-link" onClick={toggleShuffle} aria-pressed={order !== null}>
+        <button type="button" className="btn btn-outline btn-sm" onClick={toggleShuffle} aria-pressed={order !== null}>
           {order ? 'Shuffled' : 'In order'}
         </button>
         {/* Disabled with no starred card left to show, but never while on: it must stay clickable to switch back to all cards. */}
         <button
           type="button"
-          className="btn btn-link"
+          className="btn btn-outline btn-sm"
           onClick={() => setStarredOnly((s) => !s)}
           aria-pressed={starredOnly}
           disabled={!starredOnly && !cards.some((c) => starred.includes(c.id))}
+          title={!starredOnly && !cards.some((c) => starred.includes(c.id)) ? 'Star a card to study only those' : undefined}
         >
           {starredOnly ? 'Starred only' : 'All cards'}
         </button>
-        {focus && onClearFocus && (
-          <button type="button" className="btn btn-link" onClick={onClearFocus} aria-pressed="true">
-            Left out of Recall ({focus.length})
+        {speechVisible && card && (
+          <button type="button" className="btn btn-outline btn-sm" onClick={toggleListen} aria-pressed={speaking}>
+            {speaking ? 'Stop' : mode === 'spell' ? 'Listen to the term' : 'Listen'}
           </button>
         )}
-        <button
-          type="button"
-          className="btn btn-link"
-          onClick={restartPass}
-          disabled={done === 0}
-        >
-          Restart
+        <button type="button" className="btn btn-outline btn-sm" onClick={() => setOptionsOpen((open) => !open)} aria-expanded={optionsOpen} aria-controls="flash-options">
+          Options
         </button>
-        {onAsk && card && (
-          <button type="button" className="btn btn-link" onClick={() => onAsk(EXPLAIN_CARD, cardContext(card))}>
-            Explain this card
-          </button>
-        )}
         <span className="meta flash-count" aria-live="polite">
           {Math.min(done + 1, deck.length)} / {deck.length}
         </span>
       </div>
 
-      {speechVisible && card && (
-        <div className="flash-speech">
-          <button type="button" className="btn btn-link" onClick={toggleListen} aria-pressed={speaking}>
-            {speaking ? 'Stop' : mode === 'spell' ? 'Listen to the term' : 'Listen'}
+      {/* Set once and left alone, so they stay out of the way of the cards. */}
+      {optionsOpen && (
+        <div className="flash-options" id="flash-options" role="group" aria-label="Flashcard options">
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setTermFirst((t) => !t)}
+            aria-pressed={!termFirst}
+            title="Fill-in-the-blank cards always start on the sentence."
+          >
+            {termFirst ? 'Front: term' : 'Front: definition'}
           </button>
-          {mode === 'cards' && (
-            <button
-              type="button"
-              className="btn btn-link"
-              onClick={() => updatePrefs({ autoplay: !prefs.autoplay })}
-              aria-pressed={prefs.autoplay}
-            >
+          {speechVisible && mode === 'cards' && (
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => updatePrefs({ autoplay: !prefs.autoplay })} aria-pressed={prefs.autoplay}>
               Autoplay {prefs.autoplay ? 'on' : 'off'}
             </button>
           )}
-          {langSelect('term')}
-          {langSelect('definition')}
+          {speechVisible && langSelect('term')}
+          {speechVisible && langSelect('definition')}
         </div>
       )}
 
@@ -542,6 +527,25 @@ export default function Flashcards({ cards, totalCards, starred, known, learning
               Restart all
             </button>
           </div>
+        </div>
+      )}
+      {((focus && onClearFocus) || done > 0 || (onAsk && card)) && (
+        <div className="flash-links">
+          {focus && onClearFocus && (
+            <button type="button" className="btn btn-link" onClick={onClearFocus} aria-pressed="true">
+              Left out of Recall ({focus.length})
+            </button>
+          )}
+          {onAsk && card && (
+            <button type="button" className="btn btn-link" onClick={() => onAsk(EXPLAIN_CARD, cardContext(card))}>
+              Explain this card
+            </button>
+          )}
+          {done > 0 && (
+            <button type="button" className="btn btn-link" onClick={restartPass}>
+              Restart
+            </button>
+          )}
         </div>
       )}
     </section>

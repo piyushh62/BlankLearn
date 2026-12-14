@@ -10,7 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { libraryRegion } from './helpers';
+import { libraryRegion, noteSource } from './helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
@@ -107,7 +107,7 @@ test('import: pasted Quizlet-style text previews, then becomes a set with those 
   await panel.getByRole('button', { name: 'Create set with 3 cards' }).click();
   // Importing opens the new set.
   await expect(page.getByRole('main').getByRole('heading', { name: 'Pasted cells' })).toBeVisible();
-  await page.getByRole('main').getByRole('button', { name: /Flashcards Active recall/ }).click();
+  await page.getByRole('main').getByRole('button', { name: /Flashcards Flip cards/ }).click();
   await expect(page.getByRole('main').getByText('1 / 3')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Flip card' })).toContainText('Mitochondria');
 });
@@ -153,7 +153,7 @@ test('import: the Obsidian vault zip becomes notes and lists the image it skippe
   await library.getByLabel('Search library').fill('Cells');
   await expect(library.getByText('Cells', { exact: true }).first()).toBeVisible();
   await library.getByText('Cells', { exact: true }).first().click();
-  await expect(page.getByLabel('Note body')).toHaveValue(/smallest unit of life/);
+  await expect(await noteSource(page)).toHaveValue(/smallest unit of life/);
 });
 
 /** Upload one notes file from Home and check the note it became. */
@@ -162,7 +162,8 @@ async function importNoteFile(page: Page, filePath: string): Promise<void> {
   await page.locator('input[type="file"][accept*=".md"]').setInputFiles(filePath);
   // Home loads the file into the notes box; the learner saves it as a note.
   await page.getByRole('button', { name: 'Save as note', exact: true }).click();
-  await expect(page.getByLabel('Note body')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.note-read')).toBeVisible({ timeout: 20_000 });
+  await noteSource(page);
 }
 
 test('import: a .md buffer opened from Home becomes a note with its Markdown intact', async ({ page }) => {
@@ -311,7 +312,7 @@ async function seedEverything(page: Page): Promise<void> {
 test('backup: full backup downloads, restores into a fresh context, and everything comes back', async ({ page, browser }) => {
   await seedEverything(page);
   await page.goto('/#/set/abc123d4');
-  await expect(page.getByRole('main').getByRole('button', { name: /Test Retrieval practice/ })).toContainText('best 100%');
+  await expect(page.getByRole('main').getByRole('button', { name: /Test A practice test/ })).toContainText('best 100%');
   await page.goto('/#/settings/data');
   await expect(page.getByRole('region', { name: 'Your data' })).toBeVisible();
 
@@ -352,7 +353,7 @@ test('backup: full backup downloads, restores into a fresh context, and everythi
   await library.getByText('Backup set', { exact: true }).click();
   // The restored session resumes the last exercise; step back to the set page.
   await page2.getByRole('button', { name: 'Back to Backup set' }).click({ timeout: 3_000 }).catch(() => {});
-  await expect(page2.getByRole('main').getByRole('button', { name: /Test Retrieval practice/ })).toContainText('best 100%');
+  await expect(page2.getByRole('main').getByRole('button', { name: /Test A practice test/ })).toContainText('best 100%');
 
   // The chat history came back too.
   await page2.goto('/#/ask');
@@ -392,5 +393,5 @@ test('storage: a note made in the UI is in IndexedDB and still here after reload
   expect(inIdb).toBe(true);
 
   await page.reload();
-  await expect(page.getByLabel('Note body')).toHaveValue(/IndexedDB/);
+  await expect(await noteSource(page)).toHaveValue(/IndexedDB/);
 });

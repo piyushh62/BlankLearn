@@ -148,20 +148,20 @@ export default function Match({ cards, best, onFinish, random = Math.random }: P
 
   if (phase === 'ready' || phase === 'done') {
     return (
-      <section className="match-intro card sheet" aria-labelledby="match-heading">
+      <section className="match-intro card sheet" aria-label="Match">
         {final ? (
           <>
             <p className="display-num" role="status">
               {formatTenths(final.tenths)}
             </p>
-            <h3 id="match-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best time.' : `Best: ${formatTenths(best ?? final.tenths)}`}
             </h3>
           </>
         ) : (
           <>
-            <h3 id="match-heading" className="card-title">
-              Match
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               Pair each term with its definition as fast as you can. A wrong pair adds one second.

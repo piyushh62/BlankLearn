@@ -181,8 +181,10 @@ test('settings: read-aloud language choice in Flashcards persists and Listen spe
   await expect.poll(() => page.evaluate(() => (window as unknown as { __spoken?: string[] }).__spoken ?? [])).toContain('Bonjour');
 
   // Pick French for the term side; it sticks across reload.
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
   await page.getByLabel('Term language').selectOption('fr-FR');
   await page.reload();
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
   await expect(page.getByLabel('Term language')).toHaveValue('fr-FR');
 });
 

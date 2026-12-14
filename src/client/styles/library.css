@@ -35,7 +35,7 @@
 /* ── Library header ──────────────────────────────────────────────── */
 
 .lib-crumb {
-  margin-bottom: 6px;
+  margin-bottom: 16px;
 }
 .lib-crumb.is-drop {
   box-shadow: inset 0 0 0 2px var(--accent);
@@ -127,13 +127,13 @@
   max-width: 320px;
 }
 .lib-search {
-  margin-top: 14px;
+  margin-top: 20px;
 }
 .lib-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 14px;
+  gap: 6px;
+  margin-top: 16px;
 }
 .lib-tab {
   min-height: 32px;
@@ -170,7 +170,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 12px;
-  margin: 18px 0 6px;
+  margin: 24px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -323,36 +323,6 @@
 
 /* ── Item rows ───────────────────────────────────────────────────── */
 
-.lib-row {
-  flex-wrap: wrap;
-}
-.lib-row .hc-anchor {
-  flex: 1;
-  min-width: 0;
-}
-.lib-row > .lead {
-  flex: 1;
-  min-width: 0;
-}
-.lib-row-spacer {
-  flex: none;
-  width: 16px;
-}
-.lib-type-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  color: var(--c);
-}
-.lib-type-icon .nav-icon {
-  color: var(--c);
-}
-.lib-row-move,
-.lib-row-share {
-  flex: none;
-  font-size: 13px;
-  white-space: nowrap;
-}
 .lib-move-pop {
   display: flex;
   align-items: center;
@@ -367,10 +337,6 @@
   background: var(--card);
   box-shadow: inset 0 0 0 1px var(--line);
 }
-.lib-items {
-  margin-top: 6px;
-}
-
 /* ── Note page ───────────────────────────────────────────────────── */
 
 .note-page {
@@ -378,22 +344,18 @@
 }
 .note-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-}
-.note-back {
-  gap: 0;
-  padding-left: 0;
+  gap: 4px 12px;
 }
 .note-saved {
-  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--fg-3);
 }
 .note-title {
-  width: 100%;
-  margin-top: 10px;
+  flex: 1 1 320px;
+  min-width: 0;
   padding: 2px 0 6px;
   border: 0;
   border-radius: var(--radius);
@@ -414,6 +376,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 14px;
+  min-height: 58px; /* the same with and without the formatting buttons */
   padding: 10px 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -451,40 +414,62 @@
 .note-words {
   white-space: nowrap;
 }
-.note-body {
-  display: block;
+.note-edit { display: grid; min-height: 46vh; }
+.note-body, .note-mirror {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
   width: 100%;
-  min-height: 46vh;
+  min-width: 0;
+  margin: 0;
   padding: 16px 0;
   border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--fg);
   font: 400 15px/1.65 var(--font-sans);
-  resize: vertical;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 8;
 }
-.note-body::placeholder {
-  color: var(--fg-3);
+.note-body { display: block; border-radius: 0; background: transparent; color: var(--fg); resize: none; }
+.note-body::placeholder { color: var(--fg-3); }
+.note-body:focus { outline: none; box-shadow: -14px 0 0 var(--stage), -16px 0 0 var(--accent); }
+/* The text box is see-through over its styled copy; the caret and selection are its own. */
+.note-edit.is-styled .note-body { overflow: hidden; color: transparent; caret-color: var(--fg); }
+.note-edit.is-styled .note-body::selection { background: color-mix(in srgb, var(--focus) 35%, transparent); color: transparent; }
+/* Styles here must never change a letter's width, or the caret drifts from the words: strokes, not weights. */
+.note-mirror { color: var(--fg); pointer-events: none; user-select: none; }
+.nm-mark { color: var(--fg-3); }
+.nm-heading, .nm-bold { -webkit-text-stroke: 0.55px currentColor; }
+.nm-code { color: var(--fg-2); }
+.nm-link { color: var(--blue); }
+@media (forced-colors: active) {
+  .note-mirror { visibility: hidden; }
 }
-.note-body:focus {
-  outline: none;
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-.note-read {
-  min-height: 46vh;
-  padding: 10px 0;
-}
+.note-read { min-height: 46vh; padding: 16px 0; cursor: text; }
+/* A note is a document, not a chat reply: headings step down in size and text has room. */
+.note-read .chat-md { font-size: 15px; line-height: 1.65; }
+.note-read .chat-md :is(h1, h2, h3, h4, h5, h6) { margin: 28px 0 10px; font-family: var(--font-sans); font-weight: 600; line-height: 1.25; letter-spacing: -0.02em; text-transform: none; color: var(--fg); }
+.note-read .chat-md h1 { font-size: 24px; }
+.note-read .chat-md h2 { font-size: 20px; }
+.note-read .chat-md h3 { font-size: 17px; }
+.note-read .chat-md :is(h4, h5, h6) { font-size: 15px; }
+.note-read .chat-md > :first-child { margin-top: 0; }
+.note-read .chat-md :is(p, ul, ol, blockquote) { margin: 0 0 14px; }
+.note-read .chat-md :is(li > p, li > ul, li > ol) { margin: 4px 0; }
+.note-read .chat-md li { margin: 4px 0; }
+.note-read .chat-md :is(ul, ol) { padding-left: 24px; }
+.note-read .chat-md blockquote { padding: 2px 0 2px 14px; border-left: 2px solid var(--line-strong); color: var(--fg-2); }
+.note-read .chat-md blockquote > :last-child { margin-bottom: 0; }
+.note-read .chat-md :is(p, li, td, th) > code { padding: 1px 5px; background: var(--card-strong); }
+.note-read .chat-md table { margin: 0 0 18px; }
+/* A line break typed in a note is a line break: Markdown would join the lines. Its own <br> comes with a newline too. */
+.note-read .chat-md p { white-space: pre-line; }
+.note-read .chat-md p br { display: none; }
+.note-read .chat-md .katex { white-space: normal; }
 .note-read-empty {
   padding: 24px 0;
 }
-.note-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
+.note-menus { margin-left: auto; }
+.note-page > .study-strip { margin: 12px 0 20px; }
 
 @media (max-width: 640px) {
   .lib-folders {
@@ -494,33 +479,9 @@
   .note-title {
     font-size: 26px;
   }
-  .note-body {
-    min-height: 40vh;
-  }
-  .lib-row-move {
-    padding-left: 0;
-  }
+  .note-edit, .note-read { min-height: 40vh; }
 }
 
-/* Row text stays on one line: the name keeps its space, details give way. */
-.lib-row .lead { overflow: hidden; }
-.lib-row .lead-title { flex: 0 0 auto; max-width: 60%; }
-.lib-row .lead-dots { flex: 1 1 12px; min-width: 12px; }
-.lib-row .lead-meta { flex: 0 8 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; }
-.lib-row-move,
-.lib-row-share { color: var(--fg-2); }
-
-/* Write / Read: the shared segment look, on buttons. */
-button.seg-item { border: 0; background: transparent; font: 600 13px/1.3 var(--font-sans); }
-button.seg-item.is-on { background: var(--paper); color: var(--on-paper); }
-button.seg-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.note-saved { margin-left: 0; }
-
-@media (max-width: 640px) {
-  .lib-row .lead-title { flex: 1 1 100%; max-width: 100%; order: -1; }
-  .lib-row .lead-meta { flex: 1 1 100%; white-space: nowrap; }
-  .lib-row .lib-type-icon, .lib-row .lead-dots, .lib-row .lib-row-spacer, .lib-row .ring, .lib-row .ring-gap { display: none; }
-}
 @media (max-width: 640px) {
   .lib-folder-menu { min-width: 0; width: 164px; }
 }

@@ -261,6 +261,8 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
         : view === 'deck'
           ? [...libraryCrumbs(openDeck?.folderId ?? null), { label: openDeck?.title ?? 'Presentation' }]
           : [];
+  /** One column for reading, writing and studying; screens you browse get more width. */
+  const isReading = view === 'note' || view === 'quiz' || view === 'review' || (showSet && mode !== 'overview');
   const homeActive = view === 'home' || (view === 'set' && !hasExercise);
   const reviewExitLabel =
     reviewReturn === 'set' && openSetId
@@ -295,7 +297,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
         <Sidebar railOpen={railOpen} setRailOpen={setRailOpen} closeRailButtonRef={closeRailButton} view={view} homeActive={homeActive} iconRail={iconRail} phoneBar={phoneBar} folders={folders} itemId={itemId} recent={recent} totalDue={totalDue} reviewOpen={reviewOpen} generationInput={generationInput} quizTitle={quizTitle} showSet={showSet} blanksLength={blanks.length} answeredCount={answeredCount} apiOnline={apiOnline} theme={theme} toggleTheme={toggleTheme} newNote={newNote} newDeck={newDeck} newQuiz={newQuiz} newSet={newSet} newFolder={newFolder} notes={notes} quizzes={quizzes} openSettings={openSettings} setPaletteOpen={setPaletteOpen} goTo={goTo} openReview={openReview} openFolder={openFolder} openMode={openMode} />
 
         {/* ── Main: one centred column ─────────────────────────────────── */}
-        <main className={view === 'ask' ? 'main is-chat' : 'main'} id="document-panel" tabIndex={-1}>
+        <main className={view === 'ask' ? 'main is-chat' : isReading ? 'main' : 'main is-wide'} id="document-panel" tabIndex={-1}>
           {!railOpen && <h1 className="sr-only">BlankLearn</h1>}
           <CrumbRow crumbs={crumbs} railOpen={railOpen} openRailButtonRef={openRailButton} onOpenRail={() => setRailOpen(true)} />
 

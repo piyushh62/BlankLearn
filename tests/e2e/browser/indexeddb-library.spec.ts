@@ -5,7 +5,7 @@
  * keep both edits. Silent browser: no audio, no speech.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { SEED, libraryRegion, seedLibrary } from './helpers';
+import { SEED, libraryRegion, noteSource, seedLibrary } from './helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
@@ -102,10 +102,10 @@ test('two pages editing different notes keep both edits', async ({ page }) => {
 
   // Each page also edits a different seeded note.
   await page.goto(`/#/note/${SEED.noteId}`);
-  await page.getByLabel('Note body').fill('- **Chlorophyll**: absorbs sunlight (edited in page one)');
+  await (await noteSource(page)).fill('- **Chlorophyll**: absorbs sunlight (edited in page one)');
 
   await other.goto('/#/note/notee2e0002');
-  await other.getByLabel('Note body').fill('Rivers flow downhill to the sea (edited in page two).');
+  await (await noteSource(other)).fill('Rivers flow downhill to the sea (edited in page two).');
 
   // Both new notes reach the library in both pages, with no reload.
   for (const p of [page, other]) {

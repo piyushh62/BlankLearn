@@ -436,13 +436,13 @@ export default function Bonds({ cards, best, onAnswered, onFinish, onRoundDone, 
 
   if (phase === 'ready' || phase === 'done') {
     return (
-      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-labelledby="bonds-heading">
+      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="Bond Lab">
         {final ? (
           <>
             <p className="display-num" role="status">
               {final.score}
             </p>
-            <h3 id="bonds-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best score.' : `Best: ${best ?? final.score}`}
             </h3>
             <p className="meta">
@@ -467,8 +467,8 @@ export default function Bonds({ cards, best, onAnswered, onFinish, onRoundDone, 
           </>
         ) : (
           <>
-            <h3 id="bonds-heading" className="card-title">
-              Bond Lab
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               Join each piece to its partner to form a bond. Fast, sure answers make strong interactions; hesitant ones make weak

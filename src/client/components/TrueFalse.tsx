@@ -363,13 +363,13 @@ export default function TrueFalse({
   if (phase === 'ready' || phase === 'done') {
     const accuracy = final && final.total > 0 ? Math.round((final.correct / final.total) * 100) : 0;
     return (
-      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-labelledby="truefalse-heading">
+      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="True or false">
         {final ? (
           <>
             <p className="display-num" role="status">
               {final.score}
             </p>
-            <h3 id="truefalse-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best score.' : `Best: ${best ?? final.score}`}
             </h3>
             <p className="meta">
@@ -394,8 +394,8 @@ export default function TrueFalse({
           </>
         ) : (
           <>
-            <h3 id="truefalse-heading" className="card-title">
-              True or false
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               Judge each pairing: stamp it <strong>VALID</strong> when the definition really belongs to the term, <strong>INVALID</strong> when it

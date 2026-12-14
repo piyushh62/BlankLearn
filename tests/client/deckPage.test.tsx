@@ -9,6 +9,7 @@ import { VisualHostContext } from '../../src/client/components/visuals/context';
 import { createDeck, deckStore } from '../../src/client/decks';
 import { parseSlides, type SlidesSpec } from '../../src/client/visuals/artifacts/design';
 import type { ToastValue } from '../../src/client/components/Toast';
+import { pickAsk, pickMore } from './moreMenu';
 
 vi.mock('../../src/client/exportPptx', () => ({
   downloadDeckPptx: vi.fn(async () => ({ ok: true, undrawn: 1, fileName: 'cells.pptx' }))
@@ -102,26 +103,26 @@ describe('DeckPage', () => {
     const deck = createDeck({ spec: specOf(CELLS) })!;
     const onAsk = vi.fn();
     renderPage(deck.id, onAsk);
-    fireEvent.click(screen.getByRole('button', { name: 'Ask AI to improve it' }));
+    pickAsk(/^Improve it/);
     const [question, context] = onAsk.mock.calls[0]!;
     expect(question).toMatch(/create_presentation/);
     expect(question).toMatch(/Keep my original/);
     expect((context as { text: string }).text).toContain('- Nucleus holds DNA');
     expect((context as { text: string }).text).toContain('Speaker notes: Point at the diagram.');
-    fireEvent.click(screen.getByRole('button', { name: 'Quiz me on it' }));
+    pickAsk('Quiz me on it');
     expect(onAsk.mock.calls[1]![0]).toMatch(/Quiz me/);
   });
 
   it('hides the AI buttons without an AI connection', () => {
     const deck = createDeck({ spec: specOf(CELLS) })!;
     renderPage(deck.id);
-    expect(screen.queryByRole('button', { name: 'Ask AI to improve it' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Ask AI/ })).toBeNull();
   });
 
   it('deletes after a confirm, and Undo puts it back', () => {
     const deck = createDeck({ spec: specOf(CELLS) })!;
     const props = renderPage(deck.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete presentation' }));
+    pickMore('Cells', 'Delete presentation');
     expect(deckStore.get(deck.id)).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(deckStore.get(deck.id)).toBeUndefined();

@@ -240,13 +240,13 @@ export default function Blocks({
 
   if (phase === 'ready' || phase === 'done') {
     return (
-      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-labelledby="blocks-heading">
+      <section className={`game-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="Blocks">
         {final ? (
           <>
             <p className="display-num" role="status">
               {final.score}
             </p>
-            <h3 id="blocks-heading" className="card-title">
+            <h3 className="card-title">
               {final.record ? 'New best score.' : `Best: ${best ?? final.score}`}
             </h3>
             <p className="meta">
@@ -257,8 +257,8 @@ export default function Blocks({
           </>
         ) : (
           <>
-            <h3 id="blocks-heading" className="card-title">
-              Blocks
+            <h3 className="card-title">
+              How to play
             </h3>
             <p className="meta">
               Answer a card right to earn a piece, then choose a column to drop it in. Fill a row to clear it and score. A wrong answer earns nothing and sends the card to Review.

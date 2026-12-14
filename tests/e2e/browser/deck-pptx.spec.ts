@@ -75,7 +75,8 @@ test('makes a presentation from a note and downloads its PowerPoint file', async
   await page.reload();
   await page.goto('/#/note/notepptx01');
   await expect(page.getByLabel('Note title')).toHaveValue('Photosynthesis');
-  await page.getByRole('button', { name: 'Make a presentation' }).click();
+  await page.getByRole('button', { name: /^More for / }).click();
+  await page.getByRole('menuitem', { name: 'Make a presentation' }).click();
 
   // The deck page opens on the new presentation.
   await page.waitForURL(/#\/deck\//);

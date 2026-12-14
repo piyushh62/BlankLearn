@@ -1,15 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
-import { expectNoHorizontalScroll } from './helpers';
+import { expectNoHorizontalScroll, pickMode } from './helpers';
 import { BIG_SET_ID, TINY_SET_ID, playMatch, seedGamesLibrary, stubAudio } from './games-helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
-/** A game card on the Games page: its name leads, then the method and blurb (or ": <why not>" when disabled). */
+/** A game card on the Games page: its name leads, then the blurb (or ": <why not>" when disabled). */
 const gameCard = (page: Page, name: string) =>
-  page.getByRole('main').getByRole('list', { name: 'Games' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
+  page.getByRole('main').getByRole('navigation', { name: 'Games' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 /** A study-mode card on the Study hub. */
 const modeCard = (page: Page, name: string) =>
-  page.getByRole('main').getByRole('list', { name: 'Study modes' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
+  page.getByRole('main').getByRole('navigation', { name: 'Study modes' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
 test('Games page: the chooser switches the item and disabled reasons follow it', async ({ page }) => {
   await seedGamesLibrary(page);
@@ -56,7 +56,7 @@ test('Games page shows the best score after a round, like the set page does', as
   // The board holds a random subset of the cards, so play whatever is dealt.
   await playMatch(page);
   await page.goto('/#/games');
-  await expect(page.locator('.study-cards')).toContainText(/best \d+\.\ds/);
+  await expect(gameCard(page, 'Match')).toContainText(/best \d+\.\ds/);
 });
 
 test('Study hub: due row, chooser, mode cards and the link to Games', async ({ page }) => {
@@ -95,11 +95,10 @@ test('empty library: Games and Study explain themselves and the sample starts a 
   await expect(page.locator('#study-item')).toBeVisible();
 });
 
-test('Study chips on Home open a game for the most recent item', async ({ page }) => {
+test('the Games menu on Home opens a game for the most recent item', async ({ page }) => {
   await seedGamesLibrary(page);
   await page.goto('/#/');
-  const chips = page.getByRole('group', { name: 'Play Botany cards' });
-  await chips.getByRole('button', { name: 'Memory', exact: true }).click();
+  await pickMode(page, 'Play Botany cards', 'Memory');
   await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/memory$`));
   await expect(page.getByRole('button', { name: 'Start game' })).toBeVisible();
 });

@@ -7,7 +7,7 @@
  * Browsers run headless and silent: --mute-audio plus stubs below.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { libraryRegion } from './helpers';
+import { libraryRegion, pickMore } from './helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
@@ -172,7 +172,7 @@ test('presentation: made by hand, retitled, recoloured, presented with the keybo
   expect(slide1).toContain('My handmade talk');
 
   // Delete asks first; Undo restores the deck.
-  await page.getByRole('button', { name: /Delete presentation/ }).click();
+  await pickMore(page, 'My handmade talk', 'Delete presentation');
   await expect(page.getByText(/Delete this presentation/)).toBeVisible();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.goto('/#/library');
@@ -230,8 +230,8 @@ test('library: every item type moves into the inner folder from its row menu', a
   await page.goto('/#/library');
   const library = libraryRegion(page);
   const moveRow = async (title: string) => {
-    // Every row carries its own Move button opening a folder popover.
-    await library.getByRole('button', { name: `Move ${title} to folder` }).click();
+    // Every row's ⋯ menu carries Move, opening a folder popover.
+    await pickMore(page, title, `Move ${title} to folder`);
     await library.getByLabel(`Folder for ${title}`).selectOption('folder002');
     await expect(page.locator('.toast')).toContainText(/Moved/);
   };
