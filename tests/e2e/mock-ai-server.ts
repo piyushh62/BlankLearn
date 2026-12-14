@@ -86,7 +86,11 @@ const MODELS = [
   { id: 'mock-robust-stringified', object: 'model', owned_by: 'blanklearn-tests', tools: true },
   { id: 'mock-robust-whole', object: 'model', owned_by: 'blanklearn-tests', tools: true },
   { id: 'mock-robust-retry', object: 'model', owned_by: 'blanklearn-tests', tools: true },
-  { id: 'mock-robust-slow', object: 'model', owned_by: 'blanklearn-tests', tools: true }
+  { id: 'mock-robust-slow', object: 'model', owned_by: 'blanklearn-tests', tools: true },
+  // Quick-make chips (lib/data/ai e2e): reads the chip prompt in the last
+  // user message and saves that one kind through its tool (the Everything
+  // chip reuses the mock-make packs + presentation script).
+  { id: 'mock-quickmake', object: 'model', owned_by: 'blanklearn-tests', tools: true }
 ];
 
 function cors(res: ServerResponse) {
@@ -587,6 +591,148 @@ export function startMockAiServer({ port = 0 }: { port?: number } = {}): Promise
           textChunksFor('Made everything about energy basics: notes, flashcards and a quiz saved together in the Energy basics folder, plus a presentation.'),
           2
         );
+        return;
+      }
+      if (model === 'mock-quickmake') {
+        // One quick-make chip per conversation: the chip's own instruction
+        // is in the last user message, so branch on its distinctive phrase.
+        sseHead(res);
+        const messages = Array.isArray(body.messages) ? body.messages : [];
+        const results = messages.filter(
+          (m) => Boolean(m) && typeof m === 'object' && (m as { role?: unknown }).role === 'tool'
+        ) as Array<Record<string, unknown>>;
+        const wire = JSON.stringify(messages);
+        const lastUser = [...messages].reverse().find(
+          (m) => Boolean(m) && typeof m === 'object' && (m as { role?: unknown }).role === 'user'
+        );
+        const userText = JSON.stringify(lastUser ?? '');
+        const isEverything = wire.includes('complete study pack');
+        if (!results.length) {
+          if (isEverything) {
+            sendChunks(
+              res,
+              toolCallChunks([
+                {
+                  id: 'call_quick_packs',
+                  name: 'create_study_packs',
+                  args: {
+                    packs: [
+                      {
+                        folder: { name: 'Energy basics' },
+                        note: { title: 'Energy basics notes', markdown: `${EVERYTHING_REPLY.notes}\n\n## Memory tricks\n\n${EVERYTHING_REPLY.tricks}\n` },
+                        set: { title: 'Energy basics cards', cards: EVERYTHING_REPLY.cards },
+                        quiz: EVERYTHING_REPLY.quiz
+                      }
+                    ]
+                  }
+                }
+              ]),
+              2
+            );
+            return;
+          }
+          if (wire.includes('Make 20 flashcards') || userText.includes('Make 10 flashcards')) {
+            sendChunks(
+              res,
+              toolCallChunks([
+                {
+                  id: 'call_quick_set',
+                  name: 'create_set',
+                  args: {
+                    title: 'Quickmake cards',
+                    cards: [
+                      { term: 'Mitochondria', definition: 'makes ATP' },
+                      { term: 'Ribosome', definition: 'makes proteins' },
+                      { term: 'Nucleus', definition: 'holds DNA' }
+                    ]
+                  }
+                }
+              ]),
+              2
+            );
+            return;
+          }
+          if (wire.includes('saved quiz of 10')) {
+            const questions = Array.from({ length: 10 }, (_, i) => ({
+              prompt: `Quickmake question ${i + 1}: what makes ATP?`,
+              choices: ['Mitochondria', 'Nucleus'],
+              answer: 0,
+              why: 'Mitochondria makes ATP.'
+            }));
+            sendChunks(res, toolCallChunks([{ id: 'call_quick_quiz', name: 'create_quiz', args: { title: 'Quickmake quiz', questions } }]), 2);
+            return;
+          }
+          if (wire.includes('short memory tricks')) {
+            sendChunks(
+              res,
+              toolCallChunks([
+                {
+                  id: 'call_quick_tricks',
+                  name: 'create_note',
+                  args: {
+                    title: 'Memory tricks for cells',
+                    markdown: '# Memory tricks for cells\n\n- **Mitochondria**: picture a tiny power station humming with ATP.\n- **Ribosome**: picture a chef reading a recipe (DNA) and cooking proteins.\n'
+                  }
+                }
+              ]),
+              2
+            );
+            return;
+          }
+          if (wire.includes('Write study notes in Markdown')) {
+            sendChunks(
+              res,
+              toolCallChunks([
+                {
+                  id: 'call_quick_note',
+                  name: 'create_note',
+                  args: { title: 'Quickmake notes', markdown: '# Quickmake notes\n\n- **Mitochondria**: makes ATP\n- **Ribosome**: makes proteins\n' }
+                }
+              ]),
+              2
+            );
+            return;
+          }
+          if (wire.includes('Make a presentation of 6 to 10 slides')) {
+            sendChunks(
+              res,
+              toolCallChunks([
+                {
+                  id: 'call_quick_deck',
+                  name: 'create_presentation',
+                  args: {
+                    title: 'Quickmake slides',
+                    theme: 'ocean',
+                    slides: [
+                      { title: 'Quickmake slides', subtitle: 'Made by the Slides chip', points: [], body: '', quote: '', by: '', big: '', visual: '', notes: 'Welcome.' },
+                      { title: 'Mitochondria', subtitle: '', points: ['Makes ATP'], body: '', quote: '', by: '', big: '', visual: '', notes: 'Power station.' }
+                    ]
+                  }
+                }
+              ]),
+              2
+            );
+            return;
+          }
+          sendChunks(res, textChunksFor('Tell me a topic and I will make it.'), 2);
+          return;
+        }
+        const hasDeck = results.some((m) => String(m.tool_call_id ?? '') === 'call_quick_deck');
+        if (isEverything && results.length === 1 && !hasDeck) {
+          sendChunks(
+            res,
+            toolCallChunks([
+              {
+                id: 'call_quick_deck',
+                name: 'create_presentation',
+                args: { title: 'Energy basics slides', theme: EVERYTHING_REPLY.slides.theme, slides: EVERYTHING_REPLY.slides.slides }
+              }
+            ]),
+            2
+          );
+          return;
+        }
+        sendChunks(res, textChunksFor('Done — saved through tools. Open it from the card above.'), 2);
         return;
       }
       if (model === 'mock-chatux' || model === 'mock-chatux-slow') {
