@@ -1115,7 +1115,8 @@ describe('first screen: files and recent quizzes', () => {
     expect(await screen.findByLabelText('Blank 1')).toBeTruthy();
 
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: /^Library/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Delete / }));
+    fireEvent.click(screen.getByRole('button', { name: /^More for / }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Delete / }));
     await waitFor(() => expect(loadSession()?.exercise ?? null).toBeNull());
     expect(loadSession()?.generationInput ?? null).toBeNull();
 
@@ -1134,7 +1135,8 @@ describe('first screen: files and recent quizzes', () => {
     expect(await screen.findByLabelText('Blank 1')).toBeTruthy();
 
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: /^Library/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Delete / }));
+    fireEvent.click(screen.getByRole('button', { name: /^More for / }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Delete / }));
     // The open set is closed first; only then does Undo mean anything.
     await waitFor(() => expect(loadSession()?.exercise ?? null).toBeNull());
     expect(loadSession()?.generationInput ?? null).toBeNull();

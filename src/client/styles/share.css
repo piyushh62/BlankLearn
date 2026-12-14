@@ -59,3 +59,4 @@
   margin-top: 14px;
   align-items: center;
 }
+.share-panel:focus { outline: none; }

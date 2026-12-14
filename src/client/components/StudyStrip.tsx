@@ -1,23 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { fetchCards } from '../api';
 import { modeShortfall, type ModeCard } from '../games';
-import { MODES, MODE_COLOR } from './StudySet';
-import type { StudyModeId } from '../modes';
+import { STUDY_MODE_IDS, type StudyModeId } from '../modes';
 import type { Note } from '../notes';
 import { noteMarkdown, noteTitle } from '../notes';
 import { loadProgress } from '../studyStore';
 import type { Quiz } from '../quizzes';
 import type { RecentQuiz } from '../recent';
 import { quizToCards } from '../studyNav';
-import NavIcon from './NavIcon';
 import ModeChips from './ModeChips';
+import StudyMenu from './StudyMenu';
 import '../styles/study.css';
 
 /**
- * The shared study affordances used on every item page and both hubs:
- * compact mode chips/cards that stay visible (disabled, with the reason,
- * when an item cannot run a mode yet) instead of hiding modes behind a
- * set page.
+ * The shared study affordances of the item pages and both hubs. A mode an
+ * item cannot run yet stays listed, with the reason, instead of disappearing.
  */
 
 export type StudyItemChoice =
@@ -113,73 +110,38 @@ function useNoteCards(note: Note | null, sets: readonly RecentQuiz[]): ModeCard[
   return ownCards;
 }
 
-type ChipsProps = {
-  /** Cards deciding readiness; null while loading. */
-  cards: ModeCard[] | null;
-  modes?: readonly StudyModeId[];
-  onOpen: (mode: StudyModeId) => void;
-  /** Readiness unknown (cards not loaded here): chips stay enabled and the mode screen answers. */
-  cardsUnknown?: boolean;
-  /** Sideways-scrolling row (the phone Home chips) instead of wrapping. */
-  scroll?: boolean;
-  label?: string;
-};
-
-/** The mode chips for one item: each chip disabled, with the reason, until the item can run that mode. */
-export function StudyChips({ cards, modes, onOpen, cardsUnknown, scroll, label = 'Study' }: ChipsProps) {
-  const shortfallOf = cardsUnknown
-    ? undefined
-    : (mode: StudyModeId) => (cards === null ? 'Loading cards…' : modeShortfall(mode, cards));
-  return <ModeChips modes={modes} onOpen={onOpen} shortfallOf={shortfallOf} scroll={scroll} label={label} />;
+/** Readiness read once, on first use: a Study menu in a list asks only when it is opened. */
+export function shortfallFrom(cardsOf: () => ModeCard[]): (mode: StudyModeId) => string | null {
+  let cards: ModeCard[] | null = null;
+  return (mode) => modeShortfall(mode, (cards ??= cardsOf()));
 }
 
-type CardsProps = {
-  cards: ModeCard[] | null;
-  modes?: readonly StudyModeId[];
+type StripProps = {
+  /** Heading over the row, e.g. "Study this note". */
+  title: string;
+  /** Accessible names for the two controls, e.g. "this quiz as flashcards". */
+  subject: string;
+  note?: string;
   onOpen: (mode: StudyModeId) => void;
-  /** Extra line per mode (best score, progress), shown under the blurb. */
-  statOf?: (mode: StudyModeId) => string | null;
-  /** When set (no item to study yet), every card is disabled with this reason. */
-  unavailable?: string;
-  label?: string;
+  shortfallOf?: (mode: StudyModeId) => string | null;
+  /** Buttons that belong with studying (make or open the set), at the end of the heading. */
+  actions?: ReactNode;
 };
 
-/** Compact mode cards for the hubs: icon, name, one-line blurb, method. */
-export function StudyModeCards({ cards, modes, onOpen, statOf, unavailable, label = 'Study modes' }: CardsProps) {
-  const list = MODES.filter((mode) => !modes || modes.includes(mode.id));
+/** The way into studying on a note, quiz or presentation: five modes in view, the nine games one tap away. */
+export function StudyStrip({ title, subject, note, onOpen, shortfallOf, actions }: StripProps) {
   return (
-    <ul className="study-cards" aria-label={label}>
-      {list.map((mode) => {
-        const shortfall = unavailable ?? (cards === null ? 'Loading cards…' : modeShortfall(mode.id, cards));
-        const disabled = shortfall !== null;
-        const stat = statOf?.(mode.id) ?? null;
-        return (
-          <li key={mode.id}>
-            <button
-              type="button"
-              className={`study-card ${MODE_COLOR[mode.id]}${disabled ? ' is-disabled' : ''}`}
-              disabled={disabled}
-              aria-label={shortfall ? `${mode.label}: ${shortfall}` : undefined}
-              onClick={() => onOpen(mode.id)}
-            >
-              <span className="study-card-top">
-                <span className="mode-block" aria-hidden="true">
-                  <NavIcon name={mode.id} />
-                </span>
-              </span>
-              <span className="study-card-name">{mode.label}</span>
-              <span className="study-card-method">{mode.method}</span>
-              <span className="study-card-blurb">{mode.blurb}</span>
-              {shortfall ? (
-                <span className="study-card-stat is-short">{shortfall}</span>
-              ) : stat ? (
-                <span className="study-card-stat">{stat}</span>
-              ) : null}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="study-strip">
+      <div className="study-strip-head">
+        <h2 className="study-strip-title">{title}</h2>
+        {note && <span className="meta">{note}</span>}
+        {actions && <span className="study-strip-actions">{actions}</span>}
+      </div>
+      <div className="study-strip-row">
+        <ModeChips modes={STUDY_MODE_IDS} label={`Study ${subject}`} shortfallOf={shortfallOf} onOpen={onOpen} />
+        <StudyMenu gamesOnly label={`Play ${subject}`} shortfallOf={shortfallOf} onOpen={onOpen} className="study-chip" />
+      </div>
+    </div>
   );
 }
 
@@ -190,14 +152,15 @@ type ChooserProps = {
   value: StudyItemChoice | null;
   onChange: (choice: StudyItemChoice) => void;
   id?: string;
+  label?: string;
 };
 
 /** Which set, note or quiz to study, as one labelled list. */
-export function StudyItemChooser({ sets, notes, quizzes, value, onChange, id = 'study-item' }: ChooserProps) {
+export function StudyItemChooser({ sets, notes, quizzes, value, onChange, id = 'study-item', label = 'Studying' }: ChooserProps) {
   return (
     <div className="study-chooser">
       <label className="meta" htmlFor={id}>
-        Studying
+        {label}
       </label>
       <select
         id={id}

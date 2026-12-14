@@ -226,6 +226,7 @@ describe('flashcard speech controls', () => {
     const fake = installSpeech([]);
     render(<Harness cards={[card1]} />);
     act(() => fake.setVoices(VOICES));
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     const termLang = screen.getByLabelText('Term language') as HTMLSelectElement;
     expect(termLang.value).toBe('fr-FR');
     expect([...termLang.options].map((o) => o.value)).toContain('es-ES');
@@ -234,6 +235,7 @@ describe('flashcard speech controls', () => {
   it('Listen reads the showing side in that side\'s language; Stop cancels', () => {
     const fake = installSpeech();
     render(<Harness cards={[card1, card2]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     fireEvent.change(screen.getByLabelText('Term language'), { target: { value: 'es-ES' } });
     fireEvent.change(screen.getByLabelText('Definition language'), { target: { value: 'en-GB' } });
 
@@ -259,6 +261,7 @@ describe('flashcard speech controls', () => {
     render(<Harness cards={[card1, card2]} />);
     expect(fake.spoken).toHaveLength(0);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Options' }));
     fireEvent.click(screen.getByRole('button', { name: 'Autoplay off' }));
     expect(fake.lastText()).toBe('Mitochondria');
     expect(JSON.parse(localStorage.getItem('blanklearn:speech:v1') ?? '{}').autoplay).toBe(true);

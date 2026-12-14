@@ -5,6 +5,7 @@ import QuizPage from '../../src/client/components/QuizPage';
 import { today } from '../../src/client/progress';
 import { createBlankQuiz, createQuiz, dueQuizQuestions, quizStore, recordQuiz, recordQuizOutcomes, type QuizQuestion } from '../../src/client/quizzes';
 import { WHY_WRONG, type AskContext } from '../../src/client/ai/ask';
+import { pickMore } from './moreMenu';
 
 vi.mock('../../src/client/components/FolderPicker', async () => {
   const React = await import('react');
@@ -292,7 +293,7 @@ describe('QuizPage spaced review (#281)', () => {
     recordQuizOutcomes(quiz.id, [{ question: 1, correct: false }], today() - 1, 100);
     const { showToast } = renderPage(quiz.id);
     expect(screen.getByText('1 due in review')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete quiz' }));
+    pickMore(is(quiz.id)!.title, 'Delete quiz');
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(dueQuizQuestions(quizStore.all(), today())).toEqual([]);
     const toast = (showToast.mock.calls[0]?.[0] ?? {}) as { undo?: () => void };
@@ -358,7 +359,7 @@ describe('QuizPage editing and deleting', () => {
   it('deletes in two steps, reports it and can undo', () => {
     const quiz = seedQuiz();
     const { onDeleted, showToast } = renderPage(quiz.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete quiz' }));
+    pickMore(is(quiz.id)!.title, 'Delete quiz');
     expect(screen.getByText('Delete this quiz?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(is(quiz.id)).toBeUndefined();

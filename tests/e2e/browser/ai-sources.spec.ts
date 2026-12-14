@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { MOCK_ORIGIN, connectMock } from './helpers';
+import { MOCK_ORIGIN, connectMock, noteSource } from './helpers';
 
 /**
  * AI sources (issue #294) against the mock AI server, silently: the suite
@@ -148,5 +148,5 @@ test('a microphone recording becomes a transcript note plus notes, cards and a q
   await page.goto('/#/library');
   await expect(page.getByRole('region', { name: 'Library' })).toBeVisible();
   await page.getByRole('region', { name: 'Library' }).getByRole('button', { name: /Untitled note/ }).first().click();
-  await expect(page.getByLabel('Note body')).toHaveValue(/Ribosomes make proteins/, { timeout: 15_000 });
+  await expect(await noteSource(page)).toHaveValue(/Ribosomes make proteins/, { timeout: 15_000 });
 });

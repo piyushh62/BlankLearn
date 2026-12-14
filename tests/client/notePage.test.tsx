@@ -7,10 +7,11 @@ import { createFolder, folderStore } from '../../src/client/folders';
 import { createNote, editNote, noteStore, type Note } from '../../src/client/notes';
 import { deckStore } from '../../src/client/decks';
 import { persist, resetSaveHealth } from '../../src/client/saveHealth';
+import { pickAsk, pickMore } from './moreMenu';
 
 type Mocks = { [K in keyof NotePageProps]?: NotePageProps[K] };
 
-function setup(noteId: string, extra: Mocks = {}) {
+function setup(noteId: string, extra: Mocks = {}, opens: 'write' | 'as is' = 'write') {
   const props: NotePageProps = {
     noteId,
     sets: [],
@@ -21,7 +22,11 @@ function setup(noteId: string, extra: Mocks = {}) {
     showToast: vi.fn(),
     ...extra
   };
-  return { props, view: render(<NotePage {...props} />) };
+  const view = render(<NotePage {...props} />);
+  // A written note opens formatted; these tests are about editing it.
+  const write = screen.queryByRole('button', { name: 'Write' });
+  if (write && opens === 'write') fireEvent.click(write);
+  return { props, view };
 }
 
 beforeEach(() => {
@@ -38,7 +43,7 @@ describe('note page', () => {
     const folder = createFolder('Biology')!;
     const note = createNote({ title: 'Cells', body: '## Parts\n\n- Nucleus holds DNA', folderId: folder.id });
     setup(note.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Make a presentation' }));
+    pickMore('Cells', 'Make a presentation');
     await vi.waitFor(() => expect(window.location.hash).toContain('#/deck/'));
     const deck = deckStore.get(window.location.hash.replace('#/deck/', ''));
     expect(deck?.folderId).toBe(folder.id);
@@ -50,7 +55,7 @@ describe('note page', () => {
   it('says the note is empty and makes nothing', async () => {
     const note = createNote({ title: 'Empty', body: '' });
     const { props } = setup(note.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Make a presentation' }));
+    pickMore('Empty', 'Make a presentation');
     await vi.waitFor(() => expect(props.showToast).toHaveBeenCalledWith({ text: expect.stringContaining('This note is empty') }));
     expect(deckStore.all()).toHaveLength(0);
   });
@@ -112,16 +117,43 @@ describe('note page', () => {
     expect(area.value).toBe('The nucleus.');
   });
 
-  it('switches between Write and a rendered Read view', () => {
-    const note = createNote({ title: 'Cells', body: 'The **mitochondria** makes energy.' });
-    setup(note.id);
-    expect(screen.getByLabelText('Note body')).toBeTruthy();
+  it('opens a written note formatted, with Write one press away', () => {
+    const note = createNote({ title: 'Cells', body: '## Energy\n\nThe **mitochondria** makes energy.' });
+    setup(note.id, {}, 'as is');
+    expect(screen.queryByLabelText('Note body')).toBeNull();
+    expect(screen.getByText('mitochondria').tagName).toBe('STRONG');
+    expect(screen.getByRole('heading', { name: 'Energy' })).toBeTruthy();
+    // The title is already the page's own field, so the note does not repeat it.
+    expect(screen.queryByRole('heading', { name: 'Cells' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+    expect((screen.getByLabelText('Note body') as HTMLTextAreaElement).value).toBe(note.body);
     fireEvent.click(screen.getByRole('button', { name: 'Read' }));
     expect(screen.queryByLabelText('Note body')).toBeNull();
-    const strong = screen.getByText('mitochondria');
-    expect(strong.tagName).toBe('STRONG');
-    fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  });
+
+  it('opens an empty note ready to type', () => {
+    setup(createNote({ title: '', body: '' }).id, {}, 'as is');
     expect(screen.getByLabelText('Note body')).toBeTruthy();
+  });
+
+  it('edits from a click on the formatted words, but not on a link', async () => {
+    const note = createNote({ title: 'Cells', body: 'See [the book](https://example.com) and **mitochondria**.' });
+    setup(note.id, {}, 'as is');
+    fireEvent.click(screen.getByRole('link', { name: 'the book' }));
+    expect(screen.queryByLabelText('Note body')).toBeNull();
+    fireEvent.click(screen.getByText('mitochondria'));
+    const area = screen.getByLabelText('Note body');
+    await vi.waitFor(() => expect(document.activeElement).toBe(area));
+    expect(noteStore.get(note.id)?.body).toBe(note.body);
+  });
+
+  it('styles the source without changing it', () => {
+    const body = '# Light\n\n- **Glucose**: energy\n\n```\n**not bold**\n```\n';
+    setup(createNote({ title: 'Cells', body }).id);
+    const copy = document.querySelector('.note-mirror')!;
+    expect(copy.textContent).toBe(`${body}\n`);
+    expect([...copy.querySelectorAll('.nm-bold')].map((el) => el.textContent)).toEqual(['Glucose']);
+    expect(copy.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('counts words', () => {
@@ -246,14 +278,13 @@ describe('note page', () => {
     const onAsk = vi.fn();
     const onAskMake = vi.fn();
     setup(note.id, { onAsk, onAskMake });
-    fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Make more with Ask AI' }));
+    pickAsk('Ask about this note');
+    pickAsk('Make something from it');
     expect(onAsk).toHaveBeenCalledWith(expect.objectContaining({ id: note.id }));
     expect(onAskMake).toHaveBeenCalledWith(expect.objectContaining({ id: note.id }));
     cleanup();
     setup(note.id);
-    expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Make more with Ask AI' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Ask AI/ })).toBeNull();
   });
 
   it('exports a Markdown file', () => {
@@ -262,7 +293,7 @@ describe('note page', () => {
     vi.stubGlobal('URL', { ...URL, createObjectURL: made, revokeObjectURL: revoked });
     const note = createNote({ title: 'My Cells', body: 'text' });
     setup(note.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Export .md' }));
+    pickMore('My Cells', 'Export .md');
     expect(made).toHaveBeenCalled();
   });
 
@@ -274,7 +305,7 @@ describe('note page', () => {
     });
     Object.defineProperty(window, 'print', { value: print, configurable: true });
     setup(note.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+    pickMore('Cells', 'Print');
     // Printing never fires inside the click: the lazily rendered sheet mounts first.
     expect(print).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(print).toHaveBeenCalled());
@@ -289,22 +320,17 @@ describe('note page', () => {
     const onDeleted = vi.fn();
     const note = createNote({ title: 'Cells', body: 'x' });
     setup(note.id, { onDeleted });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    pickMore('Cells', 'Delete note');
     expect(noteStore.get(note.id)).toBeUndefined();
     expect(onDeleted).toHaveBeenCalledWith(expect.objectContaining({ id: note.id, title: 'Cells' }));
   });
 
-  it('goes back, and says so when the note is missing', () => {
+  it('says so when the note is missing', () => {
     const onBack = vi.fn();
-    const note = createNote({ body: 'x' });
-    setup(note.id, { onBack });
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(onBack).toHaveBeenCalled();
-    cleanup();
     setup('zzzzzzzz', { onBack });
     expect(screen.getByText('Note not found')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to library' }));
-    expect(onBack).toHaveBeenCalledTimes(2);
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -3,7 +3,7 @@
  * what it does. Loaded on demand by every item page, so the compressor only
  * downloads with the panel.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { encodeShareItem, SHARE_KIND_LABEL, sharedItemHasMedia, type ShareableItem } from '../share';
 import '../styles/share.css';
 
@@ -20,6 +20,10 @@ export default function ShareLink({ item, onClose }: { item: ShareableItem; onCl
   const [copied, setCopied] = useState(false);
   const kind = SHARE_KIND_LABEL[item.kind];
   const hasMedia = sharedItemHasMedia(item);
+
+  // It can open far from the menu that asked for it, so bring the learner to it.
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => panelRef.current?.focus(), []);
 
   const copy = async () => {
     if (!result.ok) return;
@@ -39,7 +43,7 @@ export default function ShareLink({ item, onClose }: { item: ShareableItem; onCl
   };
 
   return (
-    <section className="card share-panel" id="share-link-panel" aria-labelledby="share-link-heading">
+    <section ref={panelRef} tabIndex={-1} className="card share-panel" id="share-link-panel" aria-labelledby="share-link-heading">
       <h3 id="share-link-heading">Share link</h3>
       {result.ok ? (
         <>

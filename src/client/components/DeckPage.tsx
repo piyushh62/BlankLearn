@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { deckSource, deckStore, deckText, DECK_THEMES, type Deck } from '../decks';
 import type { Theme } from '../visuals/artifacts/design';
 import type { AskContext } from '../ai/ask';
 import type { ToastValue } from './Toast';
 import EmptyState from './EmptyState';
 import FolderPicker from './FolderPicker';
-import { StudyChips } from './StudyStrip';
+import { AskMenu, MoreMenu } from './PopMenu';
+import { shortfallFrom, StudyStrip } from './StudyStrip';
 import { deckToCards } from '../studyNav';
 import type { StudyModeId } from '../modes';
 import VisualBlock from './visuals/VisualBlock';
@@ -93,7 +95,7 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onAskMake, 
     );
   }
 
-  const commitTitle = () => {
+  const commitTitle = (typed: string) => {
     // Compare with the stored title: a rename from another tab survives a blur of an untouched field.
     const fresh = deckStore.get(deck.id) ?? deck;
     if (!titleDirty.current) {
@@ -101,7 +103,7 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onAskMake, 
       return;
     }
     titleDirty.current = false;
-    const title = titleDraft.trim().slice(0, 140);
+    const title = typed.trim().slice(0, 140);
     if (title && title !== fresh.title) deckStore.change(deck.id, (d) => ({ ...d, title, updatedAt: Date.now() }));
     else setTitleDraft(fresh.title);
   };
@@ -135,10 +137,6 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onAskMake, 
   return (
     <VisualHostContext.Provider value={host}>
       <section className="deck-page" aria-label={deck.title}>
-        <button type="button" className="btn btn-link deck-back" onClick={onBack}>
-          ← Back
-        </button>
-        <p className="deck-kicker">Presentation</p>
         <label className="sr-only" htmlFor="deck-title">
           Presentation title
         </label>
@@ -147,11 +145,12 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onAskMake, 
           className="deck-title-input"
           value={titleDraft}
           maxLength={140}
+          {...autoCapitals}
           onChange={(event) => {
             titleDirty.current = true;
             setTitleDraft(event.target.value);
           }}
-          onBlur={commitTitle}
+          onBlur={(event) => commitTitle(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
@@ -210,88 +209,71 @@ export default function DeckPage({ deckId, onBack, onDeleted, onAsk, onAskMake, 
         ) : (
           <>
 
-            {onStudyDeck && (
-              <div className="study-strip">
-                <div className="study-strip-head">
-                  <h2 className="study-strip-title">Study these slides</h2>
-                  <span className="meta">As flashcards — the first tap makes the set</span>
-                </div>
-                <StudyChips cards={deckToCards(deck)} label="Study these slides as flashcards" onOpen={(mode) => onStudyDeck(deck, mode)} />
-              </div>
-            )}
-            <div className="deck-stage">
-              <VisualBlock kind="slides" source={source} writing={false} />
-            </div>
-
-            <div className="deck-actions">
+            <div className="item-actions">
               <button ref={editButtonRef} type="button" className="btn btn-primary" onClick={() => setEditing(true)}>
                 Edit slides
               </button>
               <button type="button" className="btn btn-outline" disabled={exporting} onClick={downloadPptx}>
                 {exporting ? 'Making PowerPoint…' : 'Download PowerPoint'}
               </button>
-              {onAskMake && (
-                <button type="button" className="btn btn-outline" onClick={() => onAskMake(deck)}>
-                  Ask AI
-                </button>
-              )}
-              {onStudyDeck && (
-                <button type="button" className="btn btn-outline" onClick={() => onStudyDeck(deck, 'flashcards')}>
-                  Study these slides
-                </button>
-              )}
-              <button type="button" className="btn btn-outline" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
-                Share link
-              </button>
-              {onAsk && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-outline"
-                    onClick={() =>
-                      onAsk(
-                        'Review this presentation: say in a few lines what works and what to fix (clarity, order, too much text, missing visuals). Then save an improved version as a new deck with create_presentation in the same folder. Keep my original.',
-                        deckContext(deck)
-                      )
-                    }
-                  >
-                    Ask AI to improve it
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-link"
-                    onClick={() => onAsk('Quiz me on this presentation, one question at a time.', deckContext(deck))}
-                  >
-                    Quiz me on it
-                  </button>
-                </>
-              )}
+              <AskMenu
+                label="Ask AI about this presentation"
+                items={[
+                  ...(onAsk
+                    ? [
+                        {
+                          id: 'improve',
+                          label: 'Improve it',
+                          hint: 'Saved as a new one',
+                          run: () =>
+                            onAsk(
+                              'Review this presentation: say in a few lines what works and what to fix (clarity, order, too much text, missing visuals). Then save an improved version as a new deck with create_presentation in the same folder. Keep my original.',
+                              deckContext(deck)
+                            )
+                        },
+                        { id: 'quiz', label: 'Quiz me on it', run: () => onAsk('Quiz me on this presentation, one question at a time.', deckContext(deck)) }
+                      ]
+                    : []),
+                  ...(onAskMake ? [{ id: 'make', label: 'Make something from it', run: () => onAskMake(deck) }] : [])
+                ]}
+              />
+              <MoreMenu
+                title={deck.title}
+                groups={() => [
+                  { id: 'use', items: [{ id: 'share', label: 'Share link', icon: 'link', run: () => setShareOpen(true) }] },
+                  { id: 'remove', items: [{ id: 'delete', label: 'Delete presentation', icon: 'trash', danger: true, run: () => setConfirmDelete(true) }] }
+                ]}
+              />
             </div>
-
-
+            {confirmDelete && (
+              <div className="deck-danger-zone">
+                <span>Delete this presentation?</span>
+                <button type="button" className="btn btn-outline btn-danger" onClick={remove}>
+                  Delete
+                </button>
+                <button type="button" className="btn btn-link" autoFocus onClick={() => setConfirmDelete(false)}>
+                  Cancel
+                </button>
+              </div>
+            )}
             {shareOpen && (
               <Suspense fallback={null}>
                 <ShareLinkDialog item={{ kind: 'deck', title: deck.title, theme: deck.theme, slides: deck.slides }} onClose={() => setShareOpen(false)} />
               </Suspense>
             )}
-
-            <div className="deck-danger-zone">
-              {confirmDelete ? (
-                <>
-                  <span>Delete this presentation?</span>
-                  <button type="button" className="btn btn-danger" onClick={remove}>
-                    Delete
-                  </button>
-                  <button type="button" className="btn btn-link" onClick={() => setConfirmDelete(false)}>
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="btn btn-link btn-danger" onClick={() => setConfirmDelete(true)}>
-                  Delete presentation
-                </button>
-              )}
+            <div className="deck-stage">
+              <VisualBlock kind="slides" source={source} writing={false} />
             </div>
+
+            {onStudyDeck && (
+              <StudyStrip
+                title="Study these slides"
+                subject="these slides as flashcards"
+                note="As flashcards. The first tap makes the set."
+                shortfallOf={shortfallFrom(() => deckToCards(deck))}
+                onOpen={(mode) => onStudyDeck(deck, mode)}
+              />
+            )}
           </>
         )}
       </section>

@@ -1,8 +1,10 @@
 /**
- * One note as a page: a big title, Markdown you write with the text saved as
- * you type, and a Read view. A set is only made when you press its button.
+ * One note as a page: a big title, then the note formatted (Read) or its
+ * Markdown to edit (Write), saved as you type. A written note opens formatted;
+ * an empty one opens ready to type. A set is only made when you press its button.
  */
-import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { editNote, noteMarkdown, noteStore, noteTitle, type Note } from '../notes';
 import { capTextGrowth } from '../capText';
 import { fileStem } from '../cardIO';
@@ -14,12 +16,15 @@ import EmptyState from './EmptyState';
 import FolderPicker from './FolderPicker';
 import type { ToastValue } from './Toast';
 import Markdown from './Markdown';
+import NoteEditor from './NoteEditor';
+import { sourceOffset } from '../noteMarks';
 import { NotePrintSheet, PrintArea } from './PrintSheets';
 import { CITE_EVENT, clearPendingCitation, clearQuoteHighlight, highlightQuote, pendingCitation } from '../ai/citations';
 import { scriptFromMarkdown } from '../ai/audioOverview';
 import { showSpeechControls, useSpeechVoices } from '../speech';
 import AudioOverviewPlayer from './AudioOverviewPlayer';
-import { StudyChips } from './StudyStrip';
+import { AskMenu, MoreMenu } from './PopMenu';
+import { StudyStrip } from './StudyStrip';
 import type { StudyModeId } from '../modes';
 import '../styles/library.css';
 
@@ -54,6 +59,26 @@ const afterFrame = (run: () => void) => {
   else setTimeout(run, 0);
 };
 
+/** Where a character of the note sits on screen, read off the editor's styled copy. */
+function caretTop(area: HTMLTextAreaElement, at: number): number | null {
+  const copy = area.parentElement?.querySelector('.note-mirror');
+  if (!copy) return null;
+  const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+  let left = at;
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const size = node.textContent?.length ?? 0;
+    if (left <= size) {
+      const range = document.createRange();
+      range.setStart(node, left);
+      return range.getBoundingClientRect().top;
+    }
+    left -= size;
+  }
+  return null;
+}
+
+const firstView = (body: string | undefined): 'write' | 'read' => (body?.trim() ? 'read' : 'write');
+
 const wordCount = (text: string): number => {
   const trimmed = text.trim();
   return trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
@@ -68,7 +93,7 @@ export default function NotePage(props: NotePageProps) {
   // is no typing of ours still to save, so the field is never clobbered.
   const [title, setTitle] = useState(() => noteStore.get(noteId)?.title ?? '');
   const [body, setBody] = useState(() => noteStore.get(noteId)?.body ?? '');
-  const [view, setView] = useState<'write' | 'read'>('write');
+  const [view, setView] = useState<'write' | 'read'>(() => firstView(noteStore.get(noteId)?.body));
   const [shareOpen, setShareOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -90,7 +115,7 @@ export default function NotePage(props: NotePageProps) {
     setTitle(stored?.title ?? '');
     setBody(stored?.body ?? '');
     synced.current = { title: stored?.title ?? '', body: stored?.body ?? '' };
-    setView('write');
+    setView(firstView(stored?.body));
   }, [noteId]);
 
   useEffect(() => {
@@ -253,6 +278,30 @@ export default function NotePage(props: NotePageProps) {
     }
   };
 
+  /**
+   * Click the formatted note to edit it there. The Write button does the same
+   * from the keyboard. Links and other controls, and selecting text, are left alone.
+   */
+  const editHere = (event: MouseEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest('a, button, input, select, summary, figure, pre, .katex')) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    const words = selection?.anchorNode?.nodeType === Node.TEXT_NODE && readRef.current?.contains(selection.anchorNode) ? selection.anchorNode.textContent : null;
+    const at = words ? sourceOffset(body, words, selection!.anchorOffset) : -1;
+    const top = event.clientY;
+    setView('write');
+    afterFrame(() => {
+      const el = area.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      if (at < 0) return;
+      el.setSelectionRange(at, at);
+      // Keep the clicked words under the pointer: the two views differ in height.
+      const now = caretTop(el, at);
+      if (now !== null) document.scrollingElement?.scrollBy({ top: now - top, behavior: 'instant' });
+    });
+  };
+
   const exportMd = () => {
     downloadTextFile(`${fileStem(noteTitle(current()))}.md`, `${noteMarkdown(current())}\n`);
   };
@@ -321,24 +370,80 @@ export default function NotePage(props: NotePageProps) {
   return (
     <section className="note-page" aria-labelledby="note-title-input">
       <div className="note-top">
-        <button type="button" className="btn btn-link note-back" onClick={onBack}>
-          <span aria-hidden="true">← </span>Back
-        </button>
+        <input
+          ref={titleInput}
+          id="note-title-input"
+          className="note-title"
+          aria-label="Note title"
+          value={title}
+          placeholder="Untitled note"
+          maxLength={120}
+          {...autoCapitals}
+          onChange={(event) => write({ title: event.target.value })}
+        />
         <span className="meta note-saved" role="status">
           {saveProblem ? 'Not saved' : 'Saved'}
         </span>
+        <span className="item-actions note-menus">
+          <AskMenu
+            label="Ask AI about this note"
+            items={[
+              ...(onAsk ? [{ id: 'ask', label: 'Ask about this note', run: () => onAsk(current()) }] : []),
+              ...(onQuiz ? [{ id: 'quiz', label: 'Quiz me', run: () => onQuiz(current()) }] : []),
+              ...(onTutor ? [{ id: 'tutor', label: 'Tutor me', run: () => onTutor(current()) }] : []),
+              ...(onAskMake ? [{ id: 'make', label: 'Make something from it', run: () => onAskMake(current()) }] : [])
+            ]}
+          />
+          <MoreMenu
+            title={noteTitle(current())}
+            groups={() => [
+              {
+                id: 'use',
+                items: [
+                  { id: 'slides', label: 'Make a presentation', icon: 'slides', run: () => void makePresentation() },
+                  ...(speechVisible ? [{ id: 'audio', label: audioOn ? 'Close audio overview' : 'Audio overview', icon: 'audio' as const, run: () => setAudioOn((on) => !on) }] : []),
+                  { id: 'share', label: 'Share link', icon: 'link', run: () => setShareOpen(true) },
+                  { id: 'print', label: 'Print', icon: 'print', run: printNote },
+                  { id: 'export', label: 'Export .md', icon: 'download', run: exportMd }
+                ]
+              },
+              { id: 'remove', items: [{ id: 'delete', label: 'Delete note', icon: 'trash', danger: true, run: remove }] }
+            ]}
+          />
+        </span>
       </div>
 
-      <input
-        ref={titleInput}
-        id="note-title-input"
-        className="note-title"
-        aria-label="Note title"
-        value={title}
-        placeholder="Untitled note"
-        maxLength={120}
-        onChange={(event) => write({ title: event.target.value })}
+      <StudyStrip
+        title="Study this note"
+        subject="this note"
+        actions={
+          linkedSet ? (
+            <>
+              <button type="button" className="btn btn-link" onClick={() => onOpenSet(linkedSet.id)}>
+                Open study set
+              </button>
+              <button type="button" className="btn btn-link" onClick={() => onMakeSet(current())}>
+                Update study set
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-link" onClick={() => onMakeSet(current())}>
+              Make a study set
+            </button>
+          )
+        }
+        onOpen={(mode) =>
+          linkedSet && onOpenSetMode ? onOpenSetMode(linkedSet.id, mode) : onOpenNoteMode ? onOpenNoteMode(current(), mode) : onMakeSet(current())
+        }
       />
+      {shareOpen && (
+        <Suspense fallback={null}>
+          <ShareLinkDialog item={{ kind: 'note', title: current().title, body: current().body }} onClose={() => setShareOpen(false)} />
+        </Suspense>
+      )}
+      {audioOn && speechVisible && (
+        <AudioOverviewPlayer script={scriptFromMarkdown(noteMarkdown(current()), noteTitle(current()))} />
+      )}
 
       <div className="note-bar">
         <span className="seg-group note-view" role="group" aria-label="View">
@@ -380,23 +485,6 @@ export default function NotePage(props: NotePageProps) {
         />
       </div>
 
-      {(onOpenSetMode || onOpenNoteMode) && (
-        <div className="study-strip">
-          <div className="study-strip-head">
-            <h2 className="study-strip-title">Study this note</h2>
-            <span className="meta">{linkedSet ? 'From its study set' : 'The first tap makes the set'}</span>
-          </div>
-          <StudyChips
-            cards={[]}
-            cardsUnknown
-            label="Study this note"
-            onOpen={(mode) =>
-              linkedSet && onOpenSetMode ? onOpenSetMode(linkedSet.id, mode) : onOpenNoteMode ? onOpenNoteMode(current(), mode) : onMakeSet(current())
-            }
-          />
-        </div>
-      )}
-
       {citeNotice && (
         <p className="cite-notice" role="status">
           <span>
@@ -411,14 +499,10 @@ export default function NotePage(props: NotePageProps) {
       )}
 
       {view === 'write' ? (
-        <textarea
-          ref={area}
-          className="note-body"
-          aria-label="Note body"
+        <NoteEditor
+          areaRef={area}
           value={body}
-          placeholder="Start writing…"
-          spellCheck={false}
-          onChange={(event) => write({ body: capTextGrowth(event.target.value, body, MAX_NOTE_BODY_CHARS) })}
+          onChange={(text) => write({ body: capTextGrowth(text, body, MAX_NOTE_BODY_CHARS) })}
           onKeyDown={(event) => {
             if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
             const key = event.key.toLowerCase();
@@ -432,78 +516,13 @@ export default function NotePage(props: NotePageProps) {
           }}
         />
       ) : body.trim() ? (
-        <div className="note-read" ref={readRef}>
-          <Markdown text={noteMarkdown({ title, body })} images />
+        <div className="note-read" ref={readRef} onClick={editHere}>
+          <Markdown text={body} images />
         </div>
       ) : (
         <p className="meta note-read-empty">Nothing written yet.</p>
       )}
 
-      <div className="note-actions">
-        {linkedSet ? (
-          <>
-            <button type="button" className="btn btn-primary" onClick={() => onMakeSet(current())}>
-              Update study set
-            </button>
-            <button type="button" className="btn btn-outline" onClick={() => onOpenSet(linkedSet.id)}>
-              Open study set
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-primary" onClick={() => onMakeSet(current())}>
-            Make a study set
-          </button>
-        )}
-        {onAsk && (
-          <button type="button" className="btn btn-outline" onClick={() => onAsk(current())}>
-            Ask AI
-          </button>
-        )}
-        {onQuiz && (
-          <button type="button" className="btn btn-outline" onClick={() => onQuiz(current())}>
-            Quiz me
-          </button>
-        )}
-        {onTutor && (
-          <button type="button" className="btn btn-outline" onClick={() => onTutor(current())}>
-            Tutor me
-          </button>
-        )}
-        {speechVisible && (
-          <button type="button" className="btn btn-outline" aria-pressed={audioOn} onClick={() => setAudioOn((on) => !on)}>
-            Audio overview
-          </button>
-        )}
-        {onAskMake && (
-          <button type="button" className="btn btn-outline" onClick={() => onAskMake(current())}>
-            Make more with Ask AI
-          </button>
-        )}
-        <button type="button" className="btn btn-outline" onClick={() => void makePresentation()}>
-          Make a presentation
-        </button>
-        <span className="grow" />
-        <button type="button" className="btn btn-outline" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
-          Share link
-        </button>
-        <button type="button" className="btn btn-link" onClick={printNote}>
-          Print
-        </button>
-        <button type="button" className="btn btn-link" onClick={exportMd}>
-          Export .md
-        </button>
-        <button type="button" className="btn btn-link btn-danger" onClick={remove}>
-          Delete
-        </button>
-      </div>
-      {shareOpen && (
-        <Suspense fallback={null}>
-          <ShareLinkDialog item={{ kind: 'note', title: current().title, body: current().body }} onClose={() => setShareOpen(false)} />
-        </Suspense>
-      )}
-      {audioOn && speechVisible && (
-        <AudioOverviewPlayer script={scriptFromMarkdown(noteMarkdown(current()), noteTitle(current()))} />
-      )}
       {printing && (
         <PrintArea>
           <NotePrintSheet markdown={noteMarkdown(current())} />

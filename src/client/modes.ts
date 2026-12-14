@@ -23,17 +23,16 @@ export type StudyModeId = (typeof SET_MODE_IDS)[number];
 
 /** The five ways to study a set; the other nine are games. */
 export const STUDY_MODE_IDS: readonly StudyModeId[] = ['blanks', 'flashcards', 'learn', 'test', 'recall'];
-export const GAME_MODE_IDS: readonly StudyModeId[] = [
-  'match',
-  'memory',
-  'arcade',
-  'blocks',
-  'bonds',
-  'crossword',
-  'helix',
-  'truefalse',
-  'assemble'
+/**
+ * The nine games, sorted by what the learner does in them. The Games page,
+ * the set page and every Study menu list them in this order.
+ */
+export const GAME_GROUPS: ReadonlyArray<{ id: string; title: string; about: string; modes: readonly StudyModeId[] }> = [
+  { id: 'pairs', title: 'Match pairs', about: 'Put each term with its meaning.', modes: ['match', 'memory', 'bonds'] },
+  { id: 'pick', title: 'Pick the answer', about: 'Spot the right answer among the wrong ones.', modes: ['arcade', 'blocks', 'truefalse'] },
+  { id: 'build', title: 'Type or build it', about: 'Produce the term yourself.', modes: ['crossword', 'helix', 'assemble'] }
 ];
+export const GAME_MODE_IDS: readonly StudyModeId[] = GAME_GROUPS.flatMap((group) => group.modes);
 
 /**
  * Games whose best score is kept in SetProgress.gameBest, where a bigger

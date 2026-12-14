@@ -38,9 +38,13 @@ import FolderArt, { itemsText } from './FolderArt';
 import FolderPicker from './FolderPicker';
 import HoverCard, { SetPeek } from './HoverCard';
 import ImportPanel from './ImportPanel';
-import NavIcon from './NavIcon';
+import ItemLead from './ItemRow';
+import { MoreMenu } from './PopMenu';
 import ProgressRing from './ProgressRing';
-import { MODES, MODE_COLOR, type Mode } from './StudySet';
+import StudyMenu from './StudyMenu';
+import { shortfallFrom } from './StudyStrip';
+import type { Mode } from './StudySet';
+import { deckToCards, quizToCards } from '../studyNav';
 import type { StudyModeId } from '../modes';
 import '../styles/study.css';
 import type { ToastValue } from './Toast';
@@ -105,8 +109,6 @@ type Item = {
 };
 type Payload = { kind: Kind; id: string; ids?: readonly string[] };
 
-const KIND_ICON: Record<Kind, 'set' | 'blanks' | 'test' | 'slides'> = { set: 'set', note: 'blanks', quiz: 'test', deck: 'slides' };
-const KIND_COLOR: Record<Kind, string> = { set: 'cobalt', note: 'mint', quiz: 'violet', deck: 'amber' };
 const KIND_PLURAL: Record<Kind, string> = { set: 'sets', note: 'notes', quiz: 'quizzes', deck: 'presentations' };
 
 /** Search text with accents and spacing folded away, so "cafe" finds "Café" and a line break reads as a space. */
@@ -221,7 +223,6 @@ export default function LibraryPage(props: LibraryPageProps) {
   const [renameDraft, setRenameDraft] = useState('');
   const [movingFolderId, setMovingFolderId] = useState<string | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
-  const [studyFor, setStudyFor] = useState<string | null>(null);
   const [shareItem, setShareItem] = useState<Item | null>(null);
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
   const [dropOn, setDropOn] = useState<string | null>(null);
@@ -935,7 +936,8 @@ export default function LibraryPage(props: LibraryPageProps) {
                 }
               }}
             >
-              New <span aria-hidden="true">▾</span>
+              New
+              <span className="pop-caret" aria-hidden="true" />
             </button>
             {newOpen && (
               <span
@@ -963,7 +965,7 @@ export default function LibraryPage(props: LibraryPageProps) {
               </span>
             )}
           </span>
-          <button type="button" className="btn btn-link" aria-expanded={props.importOpen} onClick={() => props.onImportOpen(!props.importOpen)}>
+          <button type="button" className="btn btn-outline" aria-expanded={props.importOpen} onClick={() => props.onImportOpen(!props.importOpen)}>
             Import set
           </button>
         </div>
@@ -1098,16 +1100,18 @@ export default function LibraryPage(props: LibraryPageProps) {
               )}
             </>
           )}
-          <label className="sort-pick">
-            <span className="meta">Sort</span>
-            <select className="model-picker" value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)}>
-              {LIBRARY_SORTS.map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {totalItems > 1 && (
+            <label className="sort-pick">
+              <span className="meta">Sort</span>
+              <select className="model-picker" value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)}>
+                {LIBRARY_SORTS.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       )}
       {presentKinds.length > 1 && (
@@ -1129,10 +1133,9 @@ export default function LibraryPage(props: LibraryPageProps) {
           ))}
         </div>
       )}
-      <div className="rule" aria-hidden="true" />
       {shareItem && shareableOf(shareItem) && (
         <Suspense fallback={null}>
-          <ShareLinkDialog item={shareableOf(shareItem)!} onClose={() => setShareItem(null)} />
+          <ShareLinkDialog key={`${shareItem.kind}-${shareItem.id}`} item={shareableOf(shareItem)!} onClose={() => setShareItem(null)} />
         </Suspense>
       )}
       {searching && shown.length === 0 && shownFoldersVisible.length === 0 && (
@@ -1203,7 +1206,7 @@ export default function LibraryPage(props: LibraryPageProps) {
       ) : (
         <>
           {shown.length > 0 && (
-            <ul className="lead-list lib-items">
+            <ul className="item-list">
               {shown.map((item) => {
                 const isSet = item.kind === 'set';
                 const progress = isSet ? loadProgress(item.id) : null;
@@ -1213,11 +1216,15 @@ export default function LibraryPage(props: LibraryPageProps) {
                 const isOpen = isSet && item.id === openSetId;
                 const key = `${item.kind}-${item.id}`;
                 const meta = item.kind === 'set' ? setMeta(item) : item.kind === 'note' ? noteMetaOf(item) : item.kind === 'deck' ? deckMetaOf(item) : quizMetaOf(item);
+                const ring = isSet && progress?.cardCount ? <ProgressRing value={mastered} max={progress.cardCount} /> : null;
                 const lead = (
-                  <button
-                    type="button"
-                    className="lead"
-                    onClick={() =>
+                  <ItemLead
+                    kind={item.kind}
+                    title={item.title}
+                    meta={meta}
+                    extra={ring}
+                    go={isOpen ? 'Resume' : item.kind === 'quiz' ? 'Take quiz' : item.kind === 'deck' ? 'Present' : 'Open'}
+                    onOpen={() =>
                       item.kind === 'set'
                         ? props.onOpenSet(item.id)
                         : item.kind === 'note'
@@ -1226,28 +1233,19 @@ export default function LibraryPage(props: LibraryPageProps) {
                             ? props.onOpenDeck(item.id)
                             : props.onOpenQuiz(item.id)
                     }
-                  >
-                    <span className={`lib-type-icon c-${KIND_COLOR[item.kind]}`} aria-hidden="true">
-                      <NavIcon name={KIND_ICON[item.kind]} />
-                    </span>
-                    {isSet &&
-                      (progress?.cardCount ? (
-                        <ProgressRing value={mastered} max={progress.cardCount} />
-                      ) : (
-                        <span className="ring-gap" aria-hidden="true" />
-                      ))}
-                    <span className="lead-title">{item.title}</span>
-                    <span className="lead-dots" aria-hidden="true" />
-                    <span className="lead-meta">{meta}</span>
-                    <span className="lead-go" aria-hidden="true">
-                      {isOpen ? 'Resume' : 'Open'}
-                    </span>
-                  </button>
+                  />
                 );
+                const canStudy =
+                  item.kind === 'set' ||
+                  (item.kind === 'note' && props.onOpenNoteMode && item.note) ||
+                  (item.kind === 'quiz' && props.onOpenQuizMode && item.quiz) ||
+                  (item.kind === 'deck' && props.onOpenDeckMode && item.deck);
+                const shortfallOf =
+                  item.kind === 'quiz' ? shortfallFrom(() => quizToCards(item.quiz!)) : item.kind === 'deck' ? shortfallFrom(() => deckToCards(item.deck!)) : undefined;
                 return (
                   <li
                     key={key}
-                    className={`library-row lib-row${ticked ? ' is-selected' : ''}`}
+                    className={`library-row item-row${ticked ? ' is-selected' : ''}`}
                     draggable
                     onDragStart={(event) => payloadOf(event, { kind: item.kind, id: item.id, ids: isSet && ticked ? [...selected] : [item.id] })}
                     onDragEnd={() => {
@@ -1266,7 +1264,7 @@ export default function LibraryPage(props: LibraryPageProps) {
                         }
                       />
                     ) : (
-                      <span className="lib-row-spacer" aria-hidden="true" />
+                      shown.some((other) => other.kind === 'set') && <span className="item-row-gap" aria-hidden="true" />
                     )}
                     {isSet && progress ? (
                       <HoverCard
@@ -1289,139 +1287,74 @@ export default function LibraryPage(props: LibraryPageProps) {
                     ) : (
                       lead
                     )}
-                    {(item.kind === 'set' ||
-                      (item.kind === 'note' && props.onOpenNoteMode && item.note) ||
-                      (item.kind === 'quiz' && props.onOpenQuizMode && item.quiz) ||
-                      (item.kind === 'deck' && props.onOpenDeckMode && item.deck)) && (
-                      <span className="lib-row-study">
-                        <button
-                          type="button"
-                          className="btn btn-link lib-row-study-btn"
-                          aria-haspopup="menu"
-                          aria-expanded={studyFor === key}
-                          aria-label={`Study ${item.title}`}
-                          onClick={() => {
-                            const opening = studyFor !== key;
-                            setStudyFor((at) => (at === key ? null : key));
-                            if (opening) {
-                              requestAnimationFrame(() => document.getElementById(`study-${key}`)?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
-                            }
-                          }}
-                        >
-                          Study ▾
-                        </button>
-                        {studyFor === key && (
-                          <span
-                            id={`study-${key}`}
-                            className="lib-study-menu"
-                            role="menu"
-                            aria-label={`Study ${item.title}`}
-                            onKeyDown={(event) =>
-                              menuKeys(event, () => setStudyFor(null), () =>
-                                event.currentTarget.closest('li')?.querySelector<HTMLElement>('.lib-row-study-btn')?.focus()
-                              )
-                            }
-                            onBlur={(event) => {
-                              const target = event.relatedTarget as Node | null;
-                              const trigger = event.currentTarget.closest('li')?.querySelector('.lib-row-study-btn');
-                              if (target === trigger) return;
-                              if (!event.currentTarget.contains(target)) setStudyFor(null);
-                            }}
-                          >
-                            {item.kind === 'quiz' && (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                tabIndex={-1}
-                                className="lib-menu-item"
-                                onClick={() => {
-                                  setStudyFor(null);
-                                  props.onOpenQuiz(item.id);
-                                }}
-                              >
-                                Take quiz
-                              </button>
-                            )}
-                            {MODES.map((m) => (
-                              <button
-                                key={m.id}
-                                type="button"
-                                role="menuitem"
-                                tabIndex={-1}
-                                className={`lib-menu-item ${MODE_COLOR[m.id]}`}
-                                onClick={() => {
-                                  setStudyFor(null);
-                                  if (item.kind === 'set') props.onOpenMode(item.id, m.id);
-                                  else if (item.kind === 'note' && item.note) props.onOpenNoteMode?.(item.note, m.id);
-                                  else if (item.kind === 'quiz' && item.quiz) props.onOpenQuizMode?.(item.quiz, m.id);
-                                  else if (item.kind === 'deck' && item.deck) props.onOpenDeckMode?.(item.deck, m.id);
-                                }}
-                              >
-                                <NavIcon name={m.id} />
-                                <span>{m.label}</span>
-                              </button>
-                            ))}
-                          </span>
-                        )}
-                      </span>
+                    {canStudy && (
+                      <StudyMenu
+                        label={`Study ${item.title}`}
+                        shortfallOf={shortfallOf}
+                        onOpen={(mode) => {
+                          if (item.kind === 'set') props.onOpenMode(item.id, mode);
+                          else if (item.kind === 'note' && item.note) props.onOpenNoteMode?.(item.note, mode);
+                          else if (item.kind === 'quiz' && item.quiz) props.onOpenQuizMode?.(item.quiz, mode);
+                          else if (item.kind === 'deck' && item.deck) props.onOpenDeckMode?.(item.deck, mode);
+                        }}
+                      />
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-link lib-row-share"
-                      aria-label={`Share link for ${item.title}`}
-                      aria-expanded={shareItem?.kind === item.kind && shareItem?.id === item.id}
-                      onClick={() => setShareItem((at) => (at?.kind === item.kind && at?.id === item.id ? null : item))}
-                    >
-                      Share link
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-link lib-row-move"
-                      aria-label={`Move ${item.title} to folder`}
-                      aria-expanded={moveFor === key}
-                      onClick={() => {
-                        setBulkMoveOpen(false);
-                        const opening = moveFor !== key;
-                        setMoveFor((at) => (at === key ? null : key));
-                        // Land in the picker, not back on the page behind it:
-                        // the next tabbable after this button is Delete.
-                        if (opening) {
-                          requestAnimationFrame(() => document.getElementById(`move-${key}`)?.focus());
+                    <MoreMenu
+                      title={item.title}
+                      className="row-more"
+                      groups={() => [
+                        {
+                          id: 'keep',
+                          items: [
+                            { id: 'share', label: 'Share link', name: `Share link for ${item.title}`, icon: 'link', run: () => setShareItem(item) },
+                            {
+                              id: 'move',
+                              label: 'Move to folder',
+                              name: `Move ${item.title} to folder`,
+                              icon: 'folder',
+                              run: () => {
+                                setBulkMoveOpen(false);
+                                setMoveFor(key);
+                                requestAnimationFrame(() => document.getElementById(`move-${key}`)?.focus());
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          id: 'remove',
+                          items: [
+                            {
+                              id: 'delete',
+                              label: 'Delete',
+                              name: `Delete ${item.title}`,
+                              icon: 'trash',
+                              danger: true,
+                              run: () => {
+                                if (item.kind === 'set') {
+                                  props.onDeleteSets([item.id]);
+                                  setSelected((list) => list.filter((id) => id !== item.id));
+                                  focusHeadingIfStranded();
+                                } else if (item.kind === 'note' && item.note) deleteNote(item.note);
+                                else if (item.kind === 'quiz' && item.quiz) deleteQuiz(item.quiz);
+                                else if (item.kind === 'deck' && item.deck) deleteDeck(item.deck);
+                              }
+                            }
+                          ]
                         }
-                      }}
-                    >
-                      Move
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-link library-delete"
-                      aria-label={`Delete ${item.title}`}
-                      onClick={() => {
-                        if (item.kind === 'set') {
-                          props.onDeleteSets([item.id]);
-                          setSelected((list) => list.filter((id) => id !== item.id));
-                          focusHeadingIfStranded();
-                        } else if (item.kind === 'note' && item.note) deleteNote(item.note);
-                        else if (item.kind === 'quiz' && item.quiz) deleteQuiz(item.quiz);
-                        else if (item.kind === 'deck' && item.deck) deleteDeck(item.deck);
-                      }}
-                    >
-                      Delete
-                    </button>
+                      ]}
+                    />
                     {moveFor === key && (
                       <span
                         className="lib-move-pop"
                         onKeyDown={(event) => {
                           if (event.key === 'Escape') {
                             event.preventDefault();
-                            event.currentTarget.closest('li')?.querySelector<HTMLElement>('.lib-row-move')?.focus();
+                            event.currentTarget.closest('li')?.querySelector<HTMLElement>('.row-more')?.focus();
                             setMoveFor(null);
                           }
                         }}
                         onBlur={(event) => {
                           const target = event.relatedTarget as Node | null;
-                          const trigger = event.currentTarget.closest('li')?.querySelector('.lib-row-move');
-                          if (target === trigger) return; // its click toggles
                           if (!event.currentTarget.contains(target)) setMoveFor(null);
                         }}
                       >
@@ -1430,7 +1363,7 @@ export default function LibraryPage(props: LibraryPageProps) {
                           label={`Folder for ${item.title}`}
                           value={item.folderId}
                           onChange={(folderId) => {
-                            const trigger = document.querySelector<HTMLElement>('.lib-row-move[aria-expanded="true"]');
+                            const trigger = document.getElementById(`move-${key}`)?.closest('li')?.querySelector<HTMLElement>('.row-more') ?? null;
                             moveItem(item, folderId);
                             setMoveFor(null);
                             focusMoveTrigger(trigger);
@@ -1440,7 +1373,7 @@ export default function LibraryPage(props: LibraryPageProps) {
                           type="button"
                           className="btn btn-link"
                           onClick={(event) => {
-                            focusMoveTrigger(event.currentTarget.closest('li')?.querySelector<HTMLElement>('.lib-row-move') ?? null);
+                            focusMoveTrigger(event.currentTarget.closest('li')?.querySelector<HTMLElement>('.row-more') ?? null);
                             setMoveFor(null);
                           }}
                         >

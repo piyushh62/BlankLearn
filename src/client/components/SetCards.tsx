@@ -1,4 +1,5 @@
 import { lazy, Suspense, useRef, useState } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { MAX_CARDS, type StudyCard } from '../../core/facts';
 import { addProblem, editProblem, plainTerm as plainKey, type CardPair } from '../cardIO';
 import { printViaBrowser } from '../print';
@@ -163,6 +164,7 @@ export default function SetCards({ cards, starred, mastery, onToggleStar, onEdit
   const editor = (onSave: () => void, onCancel: () => void, card?: StudyCard) => (
     <form
       className="card-edit"
+      {...autoCapitals}
       onSubmit={(event) => {
         event.preventDefault();
         if (valid) onSave();

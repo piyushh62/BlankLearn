@@ -848,9 +848,9 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
 
   const tooFew = candidates.length < CROSSWORD_MIN_TERMS;
   return (
-    <section className={`game-intro crossword-intro card sheet${calm ? ' is-calm' : ''}`} aria-labelledby="crossword-heading">
-      <h3 id="crossword-heading" className="card-title">
-        Crossword
+    <section className={`game-intro crossword-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="Crossword">
+      <h3 className="card-title">
+        How to play
       </h3>
       {tooFew ? (
         <p className="meta">

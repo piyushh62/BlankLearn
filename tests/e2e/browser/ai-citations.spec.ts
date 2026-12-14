@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { connectMock, libraryRegion, seedLibrary, SEED } from './helpers';
+import { connectMock, libraryRegion, pickAsk, pickMore, seedLibrary, SEED } from './helpers';
 
 // Silent by construction: no audio output, and speech plus media playback are
 // stubbed in-page so the spec hears nothing and asserts on the calls instead.
@@ -87,7 +87,7 @@ test('note page buttons start a quiz in one click and play an audio overview alo
   await page.goto(`/#/note/${SEED.noteId}`);
 
   // Audio overview: present with stub voices, and playing talks to the stub.
-  await page.getByRole('button', { name: 'Audio overview' }).click();
+  await pickMore(page, 'Photosynthesis note', 'Audio overview');
   const player = page.getByRole('region', { name: /Audio overview: Photosynthesis note/ });
   await expect(player).toBeVisible();
   await player.getByRole('button', { name: 'Play audio overview' }).click();
@@ -96,7 +96,7 @@ test('note page buttons start a quiz in one click and play an audio overview alo
     .toContain('go through Photosynthesis note together');
 
   // Quiz me: one click opens Ask AI and sends, with the note attached.
-  await page.getByRole('button', { name: 'Quiz me' }).click();
+  await pickAsk(page, 'Quiz me');
   await expect(page.getByText('Chlorophyll absorbs sunlight to drive photosynthesis.')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Source: Photosynthesis note' })).toBeVisible();
 });

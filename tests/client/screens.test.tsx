@@ -16,6 +16,7 @@ import { loadProgress, updateStoredProgress } from '../../src/client/studyStore'
 import { persist, resetSaveHealth } from '../../src/client/saveHealth';
 import { applyCardEdits, extractCards } from '../../src/core/facts';
 import { makeGenerateResponse } from './fixtures';
+import { pickAsk, pickMore } from './moreMenu';
 
 const NOTES = `${SAMPLE_MARKDOWN}\n`;
 const KEY = 'sk-test-abcdef1234567890';
@@ -203,7 +204,7 @@ describe('home and library', () => {
     history.replaceState(null, '', '/#/library');
     render(<App />);
     fireEvent.change(await screen.findByLabelText('Search library'), { target: { value: 'river' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Rivers' }));
+    pickMore('Rivers', 'Delete Rivers');
     // Three sets left (below the search threshold), but the filter is still visible and clearable.
     expect((screen.getByLabelText('Search library') as HTMLInputElement).value).toBe('river');
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
@@ -256,9 +257,10 @@ describe('library bulk actions', () => {
     updateStoredProgress(a!, (p) => ({ ...p, cardCount: 7 }));
     history.replaceState(null, '', '/#/library');
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: `Delete ${titleFromMarkdown(NOTES)}` }));
+    await screen.findByRole('button', { name: `More for ${titleFromMarkdown(NOTES)}` });
+    pickMore(titleFromMarkdown(NOTES), `Delete ${titleFromMarkdown(NOTES)}`);
     expect(screen.getByText(`Deleted ${titleFromMarkdown(NOTES)}.`)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: `Delete ${titleFromMarkdown(OTHER)}` }));
+    pickMore(titleFromMarkdown(OTHER), `Delete ${titleFromMarkdown(OTHER)}`);
     expect(screen.getByText('Deleted 2 sets.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
 
@@ -1041,7 +1043,8 @@ describe('Ask AI makes (quick-make, replacing Make with AI)', () => {
     const note = createNote({ title: 'Cells', body: 'Mitochondria make ATP.' });
     history.replaceState(null, '', `/#/note/${note.id}`);
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Make more with Ask AI' }));
+    await screen.findByLabelText('Note title');
+    pickAsk('Make something from it');
     await connectOpenAi();
     expect(await screen.findByText('Note: Cells')).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Make something' })).toBeTruthy();

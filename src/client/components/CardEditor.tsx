@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { fetchCards } from '../api';
 import { cleanCardField, MAX_CARD_FIELD, plainTerm, type CardPair } from '../cardIO';
 import { loadProgress } from '../studyStore';
@@ -97,7 +98,7 @@ export default function CardEditor({ cards, sets, defaultSetId, defaultTitle, on
   }, [hideSave, chosenKey]);
 
   return (
-    <div className="card-editor">
+    <div className="card-editor" {...autoCapitals}>
       <table className="ce-table">
         <thead>
           <tr>

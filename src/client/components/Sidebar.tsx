@@ -155,7 +155,7 @@ export default function Sidebar(props: SidebarProps) {
   );
 
   return (
-        <aside className="rail" id="rail" aria-label="Navigation" hidden={!railOpen} onMouseOver={tippy} onMouseLeave={hideTip} onFocus={tippy} onBlur={hideTip} onScroll={hideTip}>
+        <aside className="rail" id="rail" aria-label="Navigation" hidden={!railOpen} onMouseOver={tippy} onMouseLeave={hideTip} onFocus={tippy} onBlur={hideTip} onScrollCapture={hideTip}>
           <div className="rail-top">
             <div className="wordmark">
               <svg className="wordmark-logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true" focusable="false">
@@ -245,6 +245,11 @@ export default function Sidebar(props: SidebarProps) {
                 {navButton('sets', 'flashcards', 'Flashcards', 'Flashcards', null, view === 'sets')}
                 {navButton('quizzes', 'test', 'Quizzes', 'Quizzes', null, view === 'quizzes' || view === 'quiz')}
                 {navButton('presentations', 'slides', 'Presentations', 'Presentations', null, view === 'presentations' || view === 'deck')}
+                {!iconRail && folders.length > 0 && (
+                  <p className="rail-label rail-group-label" aria-hidden="true">
+                    Folders
+                  </p>
+                )}
                 {!iconRail &&
                   childFolders(folders, null).map((f) => (
                     <button key={f.id} type="button" className={`nav-item nav-folder c-${f.color}${view === 'folder' && itemId === f.id ? ' is-active' : ''}`} onClick={() => openFolder(f.id)} aria-current={view === 'folder' && itemId === f.id ? 'page' : undefined}>

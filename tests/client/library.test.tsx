@@ -16,6 +16,7 @@ import { clientStorage } from '../../src/client/clientStorage';
 import { mediaKey } from '../../src/client/media';
 import type { ToastValue } from '../../src/client/components/Toast';
 import { zipSync } from 'fflate';
+import { pickMore } from './moreMenu';
 
 const day = today();
 
@@ -707,7 +708,7 @@ describe('moving and deleting rows', () => {
     const biology = createFolder('Biology')!;
     const note = createNote({ title: 'Sunlight notes', body: 'plants' });
     setup({ sets: [makeSet('Rivers')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Move Sunlight notes to folder' }));
+    pickMore('Sunlight notes', 'Move Sunlight notes to folder');
     fireEvent.change(screen.getByLabelText('Folder for Sunlight notes'), { target: { value: biology.id } });
     expect(noteStore.get(note.id)?.folderId).toBe(biology.id);
     expect(screen.queryByText('Sunlight notes')).toBeNull();
@@ -717,7 +718,7 @@ describe('moving and deleting rows', () => {
     const biology = createFolder('Biology')!;
     const rivers = makeSet('Rivers');
     const { props } = setup({ sets: [rivers] });
-    fireEvent.click(screen.getByRole('button', { name: 'Move Rivers to folder' }));
+    pickMore('Rivers', 'Move Rivers to folder');
     fireEvent.change(screen.getByLabelText('Folder for Rivers'), { target: { value: biology.id } });
     expect(props.onMoveSets).toHaveBeenCalledWith([rivers.id], biology.id);
   });
@@ -737,7 +738,7 @@ describe('moving and deleting rows', () => {
   it('deletes a note from its row and Undo brings it back', () => {
     const note = createNote({ title: 'Sunlight notes', body: 'plants' });
     const { props } = setup({ sets: [makeSet('Rivers')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Sunlight notes' }));
+    pickMore('Sunlight notes', 'Delete Sunlight notes');
     expect(noteStore.get(note.id)).toBeUndefined();
     expect(toastOf(props).text).toBe('Deleted Sunlight notes.');
     pressUndo(props);
@@ -750,7 +751,7 @@ describe('moving and deleting rows', () => {
       questions: [{ prompt: 'Which organelle?', choices: ['Nucleus', 'Mitochondria'], answer: 1, why: '' }]
     })!;
     const { props } = setup({ sets: [makeSet('Rivers')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Cell quiz' }));
+    pickMore('Cell quiz', 'Delete Cell quiz');
     expect(quizStore.get(quiz.id)).toBeUndefined();
     pressUndo(props);
     expect(quizStore.get(quiz.id)?.title).toBe('Cell quiz');
@@ -771,7 +772,7 @@ describe('moving and deleting rows', () => {
     expect(screen.queryByText('Rivers')).toBeNull();
     fireEvent.click(screen.getByText('Cells talk'));
     expect(props.onOpenDeck).toHaveBeenCalledWith(deck.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Cells talk' }));
+    pickMore('Cells talk', 'Delete Cells talk');
     expect(deckStore.get(deck.id)).toBeUndefined();
     pressUndo(props);
     expect(deckStore.get(deck.id)?.title).toBe('Cells talk');
@@ -783,7 +784,7 @@ describe('moving and deleting rows', () => {
     const slide = { layout: 'title' as const, title: 'Cells talk', subtitle: '', points: [], body: `![cell](media:${mediaId})`, quote: '', by: '', big: '', visual: '', notes: '' };
     const deck = createDeck({ spec: { title: 'Cells talk', theme: 'auto', slides: [slide] } })!;
     const { props } = setup({ sets: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Cells talk' }));
+    pickMore('Cells talk', 'Delete Cells talk');
     expect(deckStore.get(deck.id)).toBeUndefined();
     // The named-candidate sweep collects the fresh picture at once.
     await waitFor(() => expect(clientStorage.getItem(mediaKey(mediaId))).toBeNull());
@@ -820,35 +821,35 @@ describe('moving and deleting rows', () => {
   it('focuses the folder picker when a row move popover opens', async () => {
     createNote({ title: 'Sunlight notes', body: 'plants' });
     setup({ sets: [makeSet('Rivers')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Move Sunlight notes to folder' }));
+    pickMore('Sunlight notes', 'Move Sunlight notes to folder');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Folder for Sunlight notes')));
   });
 
-  it('returns focus to Move when a row move popover is cancelled or a folder is chosen', async () => {
+  it('returns focus to the row menu when a row move popover is cancelled or a folder is chosen', async () => {
     const biology = createFolder('Biology')!;
     // Filed in Biology and browsed there, so choosing Biology again keeps the row on screen.
     createNote({ title: 'Sunlight notes', body: 'plants', folderId: biology.id });
     setup({ folderId: biology.id, sets: [makeSet('Rivers')] });
-    const moveButton = screen.getByRole('button', { name: 'Move Sunlight notes to folder' });
-    fireEvent.click(moveButton);
+    const moreButton = screen.getByRole('button', { name: 'More for Sunlight notes' });
+    pickMore('Sunlight notes', 'Move Sunlight notes to folder');
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(screen.queryByLabelText('Folder for Sunlight notes')).toBeNull();
-    expect(document.activeElement).toBe(moveButton);
+    expect(document.activeElement).toBe(moreButton);
 
-    fireEvent.click(moveButton);
+    pickMore('Sunlight notes', 'Move Sunlight notes to folder');
     fireEvent.change(await screen.findByLabelText('Folder for Sunlight notes'), { target: { value: biology.id } });
     expect(screen.queryByLabelText('Folder for Sunlight notes')).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(moveButton));
+    await waitFor(() => expect(document.activeElement).toBe(moreButton));
   });
 
-  it('dismisses a row move popover with Escape, returning focus to its Move button', () => {
+  it('dismisses a row move popover with Escape, returning focus to the row menu', () => {
     createNote({ title: 'Sunlight notes', body: 'plants' });
     setup({ sets: [makeSet('Rivers')] });
-    const moveButton = screen.getByRole('button', { name: 'Move Sunlight notes to folder' });
-    fireEvent.click(moveButton);
+    const moreButton = screen.getByRole('button', { name: 'More for Sunlight notes' });
+    pickMore('Sunlight notes', 'Move Sunlight notes to folder');
     fireEvent.keyDown(screen.getByLabelText('Folder for Sunlight notes'), { key: 'Escape' });
     expect(screen.queryByLabelText('Folder for Sunlight notes')).toBeNull();
-    expect(document.activeElement).toBe(moveButton);
+    expect(document.activeElement).toBe(moreButton);
   });
 
   it('a move Undo does not clobber a later move of the same note', () => {
@@ -856,7 +857,7 @@ describe('moving and deleting rows', () => {
     const chemistry = createFolder('Chemistry')!;
     const note = createNote({ title: 'Sunlight notes', body: 'plants' });
     const { props } = setup({ sets: [makeSet('Rivers')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Move Sunlight notes to folder' }));
+    pickMore('Sunlight notes', 'Move Sunlight notes to folder');
     fireEvent.change(screen.getByLabelText('Folder for Sunlight notes'), { target: { value: biology.id } });
     expect(noteStore.get(note.id)?.folderId).toBe(biology.id);
     // The learner then files it into Chemistry instead.
@@ -885,9 +886,7 @@ describe('moving and deleting rows', () => {
   it('puts focus on the library heading when a row delete removes the focused button', async () => {
     const rivers = makeSet('Rivers');
     const { props, view } = setup({ sets: [rivers] });
-    const deleteButton = screen.getByRole('button', { name: 'Delete Rivers' });
-    deleteButton.focus();
-    fireEvent.click(deleteButton);
+    pickMore('Rivers', 'Delete Rivers');
     // The app removes the row; LibraryPage alone receives the shorter list.
     view.rerender(<LibraryPage {...props} sets={[]} />);
     await waitFor(() => expect(document.activeElement).toBe(document.getElementById('library-heading')));
@@ -896,7 +895,7 @@ describe('moving and deleting rows', () => {
   it('deletes a set through the lead, keeping its name', () => {
     const rivers = makeSet('Rivers');
     const { props } = setup({ sets: [rivers] });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Rivers' }));
+    pickMore('Rivers', 'Delete Rivers');
     expect(props.onDeleteSets).toHaveBeenCalledWith([rivers.id]);
   });
 });

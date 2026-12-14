@@ -5,39 +5,39 @@ test.beforeEach(async ({ page }) => {
   await silence(page);
 });
 
-// Hub mode buttons are named "<category> <title> <blurb>", so match on the
-// full distinctive prefix (the sidebar has its own Flashcards/Review buttons).
+// Hub mode tiles are named "<title> <blurb>", so match on the start of the
+// blurb too (the sidebar has its own Flashcards/Review buttons).
 const MODES: Array<{ name: RegExp; route: string; marker: (page: import('@playwright/test').Page) => Promise<void> }> = [
   {
-    name: /^Fill in blanks Cloze deletion/,
+    name: /^Fill in blanks Type the missing/,
     route: 'blanks',
     marker: async (page) => {
       await expect(page.locator('.blank-input').first()).toBeVisible();
     }
   },
   {
-    name: /^Flashcards Active recall/,
+    name: /^Flashcards Flip cards/,
     route: 'flashcards',
     marker: async (page) => {
       await expect(page.locator('button.flash-card')).toBeVisible();
     }
   },
   {
-    name: /^Learn Mastery learning/,
+    name: /^Learn Short rounds/,
     route: 'learn',
     marker: async (page) => {
       await expect(page.locator('#learn-prompt')).toBeVisible();
     }
   },
   {
-    name: /^Test Retrieval practice/,
+    name: /^Test A practice test/,
     route: 'test',
     marker: async (page) => {
       await expect(page.getByRole('heading', { name: 'Practice test' })).toBeVisible();
     }
   },
   {
-    name: /^Recall Free recall/,
+    name: /^Recall Write all/,
     route: 'recall',
     marker: async (page) => {
       await expect(page.getByRole('heading', { name: 'Read it through' })).toBeVisible();
@@ -48,7 +48,7 @@ const MODES: Array<{ name: RegExp; route: string; marker: (page: import('@playwr
 test('the empty hub explains itself and offers a start', async ({ page }) => {
   await page.goto('/#/study');
   await expect(page.getByText(/Nothing to study yet\./)).toBeVisible();
-  await expect(page.locator('main')).toContainText('Add a set, note or quiz first');
+  await expect(page.getByRole('button', { name: /^Learn: Add a set, note or quiz first/ })).toBeDisabled();
   await page.getByRole('button', { name: 'Paste notes' }).click();
   await expect(page.getByLabel('Your notes')).toBeVisible();
 });
@@ -67,8 +67,9 @@ test('a tiny set shows why a game is unavailable', async ({ page }) => {
   const { setId } = await createSetViaHome(page, 'Water\n\nWater is H2O and covers'
     + ' most of the Earth.');
   await page.goto(`/#/${`set/${setId}`}`);
-  await expect(page.locator('main')).toContainText(/Memory needs 3 pairs/);
-  await expect(page.getByRole('button', { name: /^Memory/ })).toBeDisabled();
+  const memory = page.getByRole('button', { name: /^Memory: Memory needs 3 pairs/ });
+  await expect(memory).toBeDisabled();
+  await expect(memory).toContainText('Needs 3 pairs');
 });
 
 test('a note can be picked in the hub and studied from', async ({ page }) => {
@@ -80,7 +81,7 @@ test('a note can be picked in the hub and studied from', async ({ page }) => {
 
   await page.goto('/#/study');
   await page.getByLabel('Studying').selectOption({ index: 0 });
-  await page.getByRole('button', { name: /^Flashcards Active recall/ }).click();
+  await page.getByRole('button', { name: /^Flashcards Flip cards/ }).click();
   await page.waitForURL(/#\/set\/[^/]+\/flashcards$/);
   await expect(page.locator('button.flash-card')).toBeVisible();
 });
@@ -121,7 +122,7 @@ test('a quiz can be picked in the hub and studied from', async ({ page }) => {
 
   await page.goto('/#/study');
   await page.getByLabel('Studying').selectOption({ label: 'Respiration quiz' });
-  await page.getByRole('button', { name: /^Flashcards Active recall/ }).click();
+  await page.getByRole('button', { name: /^Flashcards Flip cards/ }).click();
   await page.waitForURL(/#\/set\/[^/]+\/flashcards$/, { timeout: 30_000 });
   await expect(page.locator('button.flash-card')).toBeVisible();
 });

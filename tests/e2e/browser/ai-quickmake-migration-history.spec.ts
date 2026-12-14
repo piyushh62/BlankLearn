@@ -8,7 +8,7 @@
  * Browsers run headless and silent: --mute-audio plus stubs below.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { connectMock, libraryRegion, MOCK_BASE_URL } from './helpers';
+import { connectMock, libraryRegion, MOCK_BASE_URL, pickAsk, pickMore } from './helpers';
 
 /** The last chat-completions body the mock server received, as text. */
 async function mockLatestRequestBody(page: Page): Promise<string> {
@@ -243,28 +243,28 @@ test('make-from-this: note, set, quiz and presentation open Ask AI with the item
 
   // From a note.
   await page.goto('/#/note/notee2e0002');
-  await page.getByRole('button', { name: 'Make more with Ask AI' }).click();
+  await pickAsk(page, 'Make something from it');
   await expect(panel).toBeVisible();
   await expect(panel.getByText('Note: Geography basics')).toBeVisible();
   await panel.getByRole('button', { name: 'Close Ask AI' }).click();
 
   // From a saved set.
   await page.goto('/#/set/abc123d4');
-  await page.getByRole('button', { name: 'Make more with Ask AI' }).click();
+  await pickAsk(page, 'Make something from it');
   await expect(panel).toBeVisible();
   await expect(panel.getByText(/Photosynthesis set/).first()).toBeVisible();
   await panel.getByRole('button', { name: 'Close Ask AI' }).click();
 
   // From a quiz.
   await page.goto('/#/quiz/quizlib0001');
-  await page.getByRole('button', { name: 'Make more with Ask AI' }).click();
+  await pickMore(page, 'Cell quiz', 'Make more with Ask AI');
   await expect(panel).toBeVisible();
   await expect(panel.getByText('Quiz: Cell quiz')).toBeVisible();
   await panel.getByRole('button', { name: 'Close Ask AI' }).click();
 
   // From a presentation.
   await page.goto('/#/deck/decklib0001');
-  await page.getByRole('main').getByRole('button', { name: 'Ask AI', exact: true }).click();
+  await pickAsk(page, 'Make something from it');
   await expect(panel).toBeVisible();
   await expect(panel.getByText('Presentation: Cell slides')).toBeVisible();
   await panel.getByRole('button', { name: 'Close Ask AI' }).click();
@@ -288,7 +288,7 @@ test('make-from-this: the attached note reaches the provider, and no AI request 
   });
   await connectMock(page, QUICKMAKE);
   await page.goto('/#/note/notee2e0002');
-  await page.getByRole('button', { name: 'Make more with Ask AI' }).click();
+  await pickAsk(page, 'Make something from it');
   await expect(page.getByText('Note: Geography basics')).toBeVisible();
   await fillTopic(page, 'cell energy');
   await chip(page, 'Flashcards').click();

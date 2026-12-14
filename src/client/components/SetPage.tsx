@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import type { BlankMetadata, GenerateResponse, GenerationInput, GradeResponse, ManualOverrides } from '../../core/types';
 import { hasOverrides, removeBlank } from '../blankEdits';
 import { capTextGrowth } from '../capText';
@@ -15,6 +16,7 @@ import { formatTenths } from '../modes';
 import { modeShortfall } from '../games';
 import ProgressRing from './ProgressRing';
 import ScorePanel from './ScorePanel';
+import { AskMenu } from './PopMenu';
 import { MODE_COLOR, ModeGrid, SetCardList, StudyMode, type Mode, type StudySetState } from './StudySet';
 
 // Lazy, as it was in App: the cloze renderer stays out of the first screen's download.
@@ -40,6 +42,7 @@ function NotesEditor({ source, words, feedbackEdited, isGenerating, onRegenerate
       <textarea
         id="feedback-input"
         className="feedback-input"
+        {...autoCapitals}
         value={source}
         onChange={(event) => onChangeText(event.target.value)}
         onKeyDown={(event) => {
@@ -175,8 +178,8 @@ export default function SetPage(props: SetPageProps) {
               </header>
             ) : (
               <header className={`set-head mode-head ${MODE_COLOR[mode]}`}>
-                <button type="button" className="btn btn-link mode-back" aria-label={`Back to ${quizTitle}`} onClick={() => openMode('overview')}>
-                  <span aria-hidden="true">←</span> {quizTitle}
+                <button type="button" className="mode-back" aria-label={`Back to ${quizTitle}`} title={`Back to ${quizTitle}`} onClick={() => openMode('overview')}>
+                  <span aria-hidden="true">←</span>
                 </button>
                 <h2 id="exercise-heading" className="page-title mode-title">
                   {modeLabel}
@@ -189,7 +192,7 @@ export default function SetPage(props: SetPageProps) {
                 <div className="page-tools set-tools">
                   <button
                     type="button"
-                    className="btn btn-link"
+                    className="btn btn-outline"
                     onClick={() => setEditingSource((open) => !open)}
                     aria-expanded={editingSource}
                     aria-controls="feedback-editor-panel"
@@ -197,22 +200,25 @@ export default function SetPage(props: SetPageProps) {
                     {editingSource ? 'Hide notes' : 'Edit notes'}
                   </button>
                   {openSaved && <FolderPicker value={openSaved.folderId ?? null} onChange={(id) => moveSets([openSaved.id], id)} label="Folder" />}
-                  <button type="button" className="btn btn-link" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
+                  {/* Always offered: without a connection the form shows how to connect one. */}
+                  <AskMenu
+                    label="Ask AI about this set"
+                    items={[
+                      ...(hasAi
+                        ? [
+                            {
+                              id: 'explain',
+                              label: 'Explain the main ideas',
+                              run: () => askAi('Explain the main ideas of these notes simply, then tell me which flashcards mode or test to try first and link to it.', openSetId)
+                            }
+                          ]
+                        : []),
+                      { id: 'make', label: 'Make something from it', run: onMakeMore }
+                    ]}
+                  />
+                  <button type="button" className="btn btn-outline" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
                     Share link
                   </button>
-                  {/* Always offered: without a connection the form shows how to connect one. */}
-                  <button type="button" className="btn btn-link" onClick={onMakeMore}>
-                    Make more with Ask AI
-                  </button>
-                  {hasAi && (
-                    <button
-                      type="button"
-                      className="btn btn-link"
-                      onClick={() => askAi('Explain the main ideas of these notes simply, then tell me which flashcards mode or test to try first and link to it.', openSetId)}
-                    >
-                      Ask AI
-                    </button>
-                  )}
                 </div>
                 {shareOpen && (
                   <Suspense fallback={null}>

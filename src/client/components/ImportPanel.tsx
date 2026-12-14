@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { MAX_CARDS, type CardEdits } from '../../core/facts';
 import { idForSource } from '../appShared';
 import { MAX_SET_BACKUP_FILE_BYTES, parseBackup, parseImport, usableImportCards, type CardPair, type CardSeparator, type ImportOptions, type SetBackup, type TermSeparator } from '../cardIO';
@@ -293,7 +294,7 @@ export default function ImportPanel({ actionLabel, askTitle, onImport, onBackup,
       {askTitle && (
         <label className="import-title">
           <span className="field-label">Title</span>
-          <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Imported cards" />
+          <input className="text-input" value={title} {...autoCapitals} onChange={(e) => setTitle(e.target.value)} placeholder="Imported cards" />
         </label>
       )}
       <label className="sr-only" htmlFor={`${id}-text`}>

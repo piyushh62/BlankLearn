@@ -7,7 +7,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { libraryRegion } from './helpers';
+import { libraryRegion, noteSource, pickMore } from './helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
@@ -169,10 +169,6 @@ async function seedRich(page: Page): Promise<void> {
 test('note: rich Markdown renders (heading, list, code, math, table, diagram) and the source is never corrupted', async ({ page }) => {
   await seedRich(page);
   await page.goto('/#/note/notelib0001');
-  const bodyBox = page.getByLabel('Note body');
-  await expect(bodyBox).toHaveValue(RICH_BODY);
-
-  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Read' }).click();
   const read = page.locator('.note-read');
   await expect(read.getByRole('heading', { name: 'Energy section' })).toBeVisible();
   await expect(read).toContainText('Mitochondria');
@@ -185,21 +181,66 @@ test('note: rich Markdown renders (heading, list, code, math, table, diagram) an
   // The mermaid fence drew a diagram instead of showing raw graph text.
   await expect(read.getByRole('figure', { name: /Diagram/ }).locator('svg, img').first()).toBeVisible();
 
-  // Back in Write, the exact source is still there, character for character.
-  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Write' }).click();
-  await expect(bodyBox).toHaveValue(RICH_BODY);
+  // In Write, the exact source is still there, character for character.
+  await expect(await noteSource(page)).toHaveValue(RICH_BODY);
+});
+
+test('note: clicking the formatted words puts the caret there, and the styled copy stays in step with the text', async ({ page }) => {
+  await seedRich(page);
+  await page.goto('/#/note/notelib0001');
+  await page.locator('.note-read').getByText('Mitochondria').first().click();
+  const source = page.getByLabel('Note body');
+  await expect(source).toBeFocused();
+  const caret = await source.evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+  const word = RICH_BODY.indexOf('Mitochondria');
+  expect(caret).toBeGreaterThanOrEqual(word);
+  expect(caret).toBeLessThanOrEqual(word + 'Mitochondria'.length);
+
+  await source.pressSequentially(' typed here');
+  const match = await page.evaluate(() => {
+    const area = document.querySelector<HTMLTextAreaElement>('.note-body')!;
+    const copy = document.querySelector<HTMLElement>('.note-mirror')!;
+    return { text: copy.textContent === `${area.value}\n`, width: area.clientWidth === copy.clientWidth, inner: area.scrollHeight - area.clientHeight };
+  });
+  expect(match).toEqual({ text: true, width: true, inner: 0 });
+});
+
+test('note: typing capitalises lines and sentences, one undo takes back only the capital, and code is left alone', async ({ page }) => {
+  await seedRich(page);
+  await page.goto('/#/note/notelib0001');
+  const source = await noteSource(page);
+  await source.fill('');
+  await source.pressSequentially('light reactions. they need light, e.g. sun\n- **glucose**: stores energy\n- nested *point* here');
+  await expect(source).toHaveValue('Light reactions. They need light, e.g. sun\n- **Glucose**: stores energy\n- Nested *point* here');
+
+  await source.press('Enter');
+  await source.pressSequentially('ribosome ');
+  await expect(source).toHaveValue(/\nRibosome $/);
+  await source.press('ControlOrMeta+z');
+  await expect(source).toHaveValue(/\nribosome $/);
+  await source.pressSequentially('builds');
+  await expect(source).toHaveValue(/\nribosome builds$/);
+
+  await source.press('Enter');
+  await source.pressSequentially('```\nlet x = one\n```\n`let y` stays\nthe middle');
+  await expect(source).toHaveValue(/\n```\nlet x = one\n```\n`let y` stays\nThe middle$/);
+
+  // A word finished in the middle of the text keeps the caret where it was.
+  await source.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await source.pressSequentially('all of the ');
+  await expect(source).toHaveValue(/^All of the Light reactions/);
 });
 
 test('note: edit autosaves across reload, rename shows in the library, folder picker moves it', async ({ page }) => {
   await seedRich(page);
   await page.goto('/#/note/notelib0001');
   await page.getByLabel('Note title').fill('Rich markdown renamed');
-  await page.getByLabel('Note body').fill(`${RICH_BODY}\n\nExtra line that must survive.`);
+  await (await noteSource(page)).fill(`${RICH_BODY}\n\nExtra line that must survive.`);
   await expect(page.locator('.note-saved')).toContainText('Saved');
 
   await page.reload();
   await expect(page.getByLabel('Note title')).toHaveValue('Rich markdown renamed');
-  await expect(page.getByLabel('Note body')).toHaveValue(`${RICH_BODY}\n\nExtra line that must survive.`);
+  await expect(await noteSource(page)).toHaveValue(`${RICH_BODY}\n\nExtra line that must survive.`);
 
   // Move into the nested folder from the note page itself.
   await page.getByLabel('Folder').selectOption('folder002');
@@ -216,7 +257,7 @@ test('note: delete removes it with an Undo toast, undo restores it, and library 
   await seedRich(page);
   await page.goto('/#/note/notee2e0002');
   await expect(page.getByLabel('Note title')).toHaveValue('Geography basics');
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await pickMore(page, 'Geography basics', 'Delete note');
   await expect(page.locator('.toast')).toContainText('Deleted Geography basics.');
   await page.goto('/#/library');
   const library = libraryRegion(page);
@@ -236,7 +277,7 @@ test('note: delete removes it with an Undo toast, undo restores it, and library 
 test('note: a seeded note becomes a study set from its own page', async ({ page }) => {
   await seedRich(page);
   await page.goto('/#/note/notee2e0002');
-  await page.getByLabel('Note body').fill('- **River**: water flowing downhill\n- **Sea**: where rivers meet the ocean\n- **Rain**: water falling from clouds');
+  await (await noteSource(page)).fill('- **River**: water flowing downhill\n- **Sea**: where rivers meet the ocean\n- **Rain**: water falling from clouds');
   await page.getByRole('button', { name: 'Make a study set' }).click();
   await expect(page.getByRole('heading', { name: 'Geography basics', exact: true })).toBeVisible();
   await page.goto('/#/note/notee2e0002');
@@ -361,7 +402,7 @@ test('quiz: print sheet carries the questions, CSV download carries prompts and 
   await seedRich(page);
   await page.goto('/#/quiz/quizlib0001');
 
-  await page.getByRole('button', { name: 'Print test' }).click();
+  await pickMore(page, 'Cell quiz', 'Print test');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __printCalled?: boolean }).__printCalled)).toBe(true);
   const printed = await page.evaluate(() => (window as unknown as { __printText?: string }).__printText ?? '');
   expect(printed).toContain('What does chlorophyll absorb?');
@@ -369,7 +410,7 @@ test('quiz: print sheet carries the questions, CSV download carries prompts and 
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download .csv' }).click()
+    pickMore(page, 'Cell quiz', 'Download .csv')
   ]);
   expect(download.suggestedFilename()).toBe('cell-quiz.csv');
   const csv = readFileSync(await download.path(), 'utf8');
@@ -379,7 +420,7 @@ test('quiz: print sheet carries the questions, CSV download carries prompts and 
 
   // Share link: the learner is warned it carries the answers, and the link
   // opens the quiz from a clean page with no library of its own.
-  await page.getByRole('button', { name: 'Share link' }).click();
+  await pickMore(page, 'Cell quiz', 'Share link');
   const linkBox = page.getByRole('region', { name: 'Share link' }).getByLabel('Share link');
   const link = await linkBox.inputValue();
   expect(link).toContain('#/shared/v1.');
@@ -394,12 +435,12 @@ test('quiz: print sheet carries the questions, CSV download carries prompts and 
 test('quiz: delete asks first, then Undo brings it back', async ({ page }) => {
   await seedRich(page);
   await page.goto('/#/quiz/quizlib0001');
-  await page.getByRole('button', { name: 'Delete quiz', exact: true }).click();
+  await pickMore(page, 'Cell quiz', 'Delete quiz');
   await expect(page.getByText('Delete this quiz?')).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByLabel('Quiz title')).toHaveValue('Cell quiz');
 
-  await page.getByRole('button', { name: 'Delete quiz', exact: true }).click();
+  await pickMore(page, 'Cell quiz', 'Delete quiz');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.goto('/#/library');
   const library = libraryRegion(page);
@@ -431,4 +472,33 @@ test('quiz: a learner can start a new quiz by hand, without AI', async ({ page }
   // It is listed on the Quizzes home and in the sidebar's New menu path.
   await page.goto('/#/quizzes');
   await expect(page.getByRole('main').getByText('Hand-made quiz')).toBeVisible();
+});
+
+test('titles, quiz questions and flashcards get sentence capitals as they are typed', async ({ page }) => {
+  await seedRich(page);
+  await page.goto('/#/quizzes');
+  await page.getByRole('main').getByRole('button', { name: 'New quiz', exact: true }).click();
+  const title = page.getByLabel('Quiz title');
+  await title.fill('');
+  await title.pressSequentially('plants');
+  await title.press('Enter');
+  await expect(title).toHaveValue('Plants');
+  await page.getByLabel('Prompt for question 1').pressSequentially('which gas do plants take in?');
+  await page.getByLabel('Choice 1 for question 1').pressSequentially('oxygen');
+  await page.getByLabel('Choice 2 for question 1').pressSequentially('pH');
+  await page.getByRole('button', { name: 'Save questions' }).click();
+  await expect(page.getByText('Quiz saved.')).toBeVisible();
+  await expect(title).toHaveValue('Plants');
+  await page.getByRole('button', { name: 'Edit questions' }).first().click();
+  await expect(page.getByLabel('Prompt for question 1')).toHaveValue('Which gas do plants take in?');
+  await expect(page.getByLabel('Choice 1 for question 1')).toHaveValue('Oxygen');
+  await expect(page.getByLabel('Choice 2 for question 1')).toHaveValue('pH');
+
+  await page.goto('/#/set/abc123d4');
+  await page.getByRole('button', { name: 'Add card' }).click();
+  await page.getByRole('textbox', { name: 'Definition' }).pressSequentially('stores water. keeps cells firm');
+  await page.getByRole('textbox', { name: 'Term' }).pressSequentially('vacuole');
+  await page.getByRole('textbox', { name: 'Term' }).press('Enter');
+  await expect(page.getByText('Vacuole', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Stores water. Keeps cells firm').first()).toBeVisible();
 });

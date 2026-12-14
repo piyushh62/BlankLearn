@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { pickMode } from './helpers';
 import { BIG_SET_ID, CARDS, DECK_ID, NOTE_ID, QUIZ_ID, TINY_SET_ID, seedGamesLibrary, stubAudio } from './games-helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
@@ -22,7 +23,7 @@ test('Notes home: count, search, sort and New note', async ({ page }) => {
   await expect(page.getByText('Botany note')).toBeVisible();
 
   await page.locator('.content-home-tools select').selectOption('az');
-  await expect(page.locator('.lead-list .lead-title').first()).toHaveText('Alpha topics');
+  await expect(page.locator('.item-list .lead-title').first()).toHaveText('Alpha topics');
 
   await page.getByRole('button', { name: 'New note' }).first().click();
   await expect(page).toHaveURL(/#\/note\/[a-z0-9]+$/);
@@ -43,11 +44,10 @@ test('Flashcards home: count, New set goes Home to paste, Import opens the impor
   await expect(page.getByRole('button', { name: 'Import set' })).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('Flashcards home: a row opens the set and its chips open modes', async ({ page }) => {
+test('Flashcards home: a row opens the set and its Study menu opens modes', async ({ page }) => {
   await seedGamesLibrary(page);
   await page.goto('/#/sets');
-  const chips = page.getByRole('group', { name: 'Study Botany cards' });
-  await chips.getByRole('button', { name: 'Crossword', exact: true }).click();
+  await pickMode(page, 'Study Botany cards', 'Crossword');
   await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/crossword$`));
   await page.goBack();
   // Reopening the set you are in resumes it where you were, so open the other set's row.
@@ -143,8 +143,8 @@ test('a note: the first Study tap makes its set, the second reuses it', async ({
   expect(madeId).toBeTruthy();
 
   await page.goto(`/#/note/${NOTE_ID}`);
-  await expect(page.getByText(/From its study set/)).toBeVisible();
-  await page.getByRole('group', { name: 'Study this note' }).getByRole('button', { name: 'Memory', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open study set' })).toBeVisible();
+  await pickMode(page, 'Play this note', 'Memory');
   await expect(page).toHaveURL(new RegExp(`#/set/${madeId}/memory$`));
   expect(await setCount(page)).toContain('3 sets');
 });
@@ -158,7 +158,7 @@ test('a quiz: Study taps make one set from its questions and reuse it', async ({
   const madeId = page.url().match(/#\/set\/([a-z0-9]+)\//)?.[1];
 
   await page.goto(`/#/quiz/${QUIZ_ID}`);
-  await page.getByRole('group', { name: 'Study this quiz as flashcards' }).getByRole('button', { name: 'Match', exact: true }).click();
+  await pickMode(page, 'Play this quiz as flashcards', 'Match');
   await expect(page).toHaveURL(new RegExp(`#/set/${madeId}/match$`));
   expect(await setCount(page)).toContain('3 sets');
 });
@@ -171,12 +171,12 @@ test('a presentation: Study these slides makes a set once and reuses it', async 
   const madeId = page.url().match(/#\/set\/([a-z0-9]+)\//)?.[1];
 
   await page.goto(`/#/deck/${DECK_ID}`);
-  await page.getByRole('button', { name: 'Study these slides' }).last().click();
+  await page.getByRole('group', { name: 'Study these slides as flashcards' }).getByRole('button', { name: 'Flashcards', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#/set/${madeId}/flashcards$`));
   expect(await setCount(page)).toContain('3 sets');
 });
 
-test('Home: Continue shows the most recent item and its chips open modes', async ({ page }) => {
+test('Home: Continue shows the most recent item and its Games menu opens one', async ({ page }) => {
   await seedGamesLibrary(page);
   await page.goto('/#/');
   await expect(page.getByRole('heading', { name: /Continue: Botany cards/ })).toBeVisible();
@@ -186,7 +186,7 @@ test('Home: Continue shows the most recent item and its chips open modes', async
   await page.getByRole('button', { name: /Nine games that drill the same cards/ }).click();
   await expect(page).toHaveURL(/#\/games$/);
   await page.goto('/#/');
-  await page.getByRole('group', { name: 'Play Botany cards' }).getByRole('button', { name: 'Helix', exact: true }).click();
+  await pickMode(page, 'Play Botany cards', 'Helix');
   await expect(page).toHaveURL(new RegExp(`#/set/${BIG_SET_ID}/helix$`));
 });
 

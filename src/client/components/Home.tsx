@@ -1,11 +1,13 @@
 import { useRef, useState, type ReactNode } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { childFolders, folderStore } from '../folders';
 import { noteStore, noteTitle, type Note } from '../notes';
 import { quizStore, type Quiz } from '../quizzes';
 import { deckStore, type Deck } from '../decks';
 import { GAME_MODE_IDS, STUDY_MODE_IDS, type StudyModeId } from '../modes';
-import { MODE_COLOR } from './StudySet';
+import { MODE_COLOR } from '../modeInfo';
 import ModeChips from './ModeChips';
+import StudyMenu from './StudyMenu';
 import type { RecentQuiz } from '../recent';
 import type { IconName } from './NavIcon';
 import NavIcon from './NavIcon';
@@ -164,6 +166,7 @@ export default function Home(props: Props) {
         <textarea
           id="feedback-input"
           className="home-input"
+          {...autoCapitals}
           dir="auto"
           value={draft}
           onChange={(event) => props.onDraft(event.target.value)}
@@ -253,20 +256,22 @@ export default function Home(props: Props) {
             <>
               <section className="home-continue" aria-labelledby="home-continue-heading">
                 <div className="home-continue-head">
-                  <h2 id="home-continue-heading" className="home-continue-title">
-                    Continue: {top.title}
-                  </h2>
-                  <button type="button" className="btn btn-link" onClick={top.open}>
+                  <div className="home-continue-text">
+                    <h2 id="home-continue-heading" className="home-continue-title">
+                      Continue: {top.title}
+                    </h2>
+                    <p className="meta">
+                      {top.meta} · {when(top.at)}
+                    </p>
+                  </div>
+                  <button type="button" className="btn btn-primary" onClick={top.open}>
                     Open
                   </button>
                 </div>
-                <p className="meta">
-                  {top.meta} · {when(top.at)}
-                </p>
-                <p className="home-continue-label">Study</p>
-                <ModeChips scroll modes={STUDY_MODE_IDS} label={`Study ${top.title}`} onOpen={openMode} />
-                <p className="home-continue-label">Play</p>
-                <ModeChips scroll modes={GAME_MODE_IDS} label={`Play ${top.title}`} onOpen={openMode} />
+                <div className="study-strip-row">
+                  <ModeChips modes={STUDY_MODE_IDS} label={`Study ${top.title}`} onOpen={openMode} />
+                  <StudyMenu gamesOnly label={`Play ${top.title}`} onOpen={openMode} className="study-chip" />
+                </div>
               </section>
               {(props.onGoStudy || props.onGoGames) && (
                 <nav className="home-ways" aria-label="Ways to study">

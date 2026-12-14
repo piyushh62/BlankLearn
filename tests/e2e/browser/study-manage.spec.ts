@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { NOTES, createSetViaHome, openMode, setHash, silence } from './study-helpers';
+import { pickMore } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await silence(page);
@@ -106,7 +107,7 @@ test('deleting a set from the library offers Undo, and Undo restores it', async 
   const row = page.locator('.library-row', { hasText: 'Photosynthesis basics' }).first();
   await row.scrollIntoViewIfNeeded();
   await row.hover();
-  await page.getByRole('button', { name: 'Delete Photosynthesis basics' }).click();
+  await pickMore(page, 'Photosynthesis basics', 'Delete Photosynthesis basics');
   await expect(page.getByText(/Deleted Photosynthesis basics\./)).toBeVisible();
   await expect(page.locator('.library-row', { hasText: 'Photosynthesis basics' })).toHaveCount(0);
 

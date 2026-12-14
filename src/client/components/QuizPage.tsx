@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { autoCapitals } from '../autoCapitals';
 import { isStudyShortcutTarget } from '../studyKeys';
 import { WHY_WRONG, missContext, type AskContext } from '../ai/ask';
 import { quizDueCount, today } from '../progress';
@@ -13,7 +14,8 @@ import EmptyState from './EmptyState';
 import RichText, { hasBlocks } from './RichText';
 import { VisualHostContext, type VisualHost } from './visuals/context';
 import FolderPicker from './FolderPicker';
-import { StudyChips } from './StudyStrip';
+import { MoreMenu } from './PopMenu';
+import { shortfallFrom, StudyStrip } from './StudyStrip';
 import { quizToCards } from '../studyNav';
 import type { StudyModeId } from '../modes';
 import '../styles/quiz.css';
@@ -214,7 +216,7 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
     }
   };
 
-  const commitTitle = () => {
+  const commitTitle = (typed: string) => {
     if (!quiz) return;
     // Compare against the stored title, not this render's: a rename from
     // another tab must survive a blur of a field the learner never edited.
@@ -224,7 +226,7 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
       return;
     }
     titleDirty.current = false;
-    const title = titleDraft.trim().slice(0, 120);
+    const title = typed.trim().slice(0, 120);
     if (title && title !== fresh.title) quizStore.change(quiz.id, (q) => ({ ...q, title, updatedAt: Date.now() }));
     else setTitleDraft(fresh.title);
   };
@@ -322,15 +324,16 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
         className="quiz-title-input"
         value={titleDraft}
         maxLength={120}
+        {...autoCapitals}
         onChange={(event) => {
           titleDirty.current = true;
           setTitleDraft(event.target.value);
         }}
-        onBlur={commitTitle}
+        onBlur={(event) => commitTitle(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            commitTitle();
+            commitTitle(event.currentTarget.value);
             (event.target as HTMLInputElement).blur();
           }
         }}
@@ -341,13 +344,15 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
   return (
     <VisualHostContext.Provider value={host}>
     <section className="quiz-page" aria-label={quiz.title} ref={regionRef}>
-      <button type="button" className="btn btn-link quiz-back" onClick={onBack}>
-        ← Back
-      </button>
+      {/* The start screen has the breadcrumb for this. */}
+      {screen !== 'start' && (
+        <button type="button" className="btn btn-link quiz-back" onClick={onBack}>
+          ← Back
+        </button>
+      )}
 
       {screen === 'start' && (
         <div className="quiz-start">
-          <p className="quiz-kicker">Quiz</p>
           {titleField}
           <p className="quiz-meta">
             <span>
@@ -365,11 +370,6 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
             )}
             {quizDueCount(quiz, today()) > 0 && <span>{quizDueCount(quiz, today())} due in review</span>}
           </p>
-          <FolderPicker
-            label="Folder"
-            value={quiz.folderId}
-            onChange={(id) => quizStore.change(quiz.id, (q) => ({ ...q, folderId: id }))}
-          />
           <div className="quiz-controls">
             <label className="quiz-check">
               <input type="checkbox" checked={shuffle} onChange={(event) => setShuffle(event.target.checked)} /> Shuffle questions
@@ -377,36 +377,44 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
             <label className="quiz-check">
               <input type="checkbox" checked={exam} onChange={(event) => setExam(event.target.checked)} /> Check at the end
             </label>
+            <FolderPicker
+              label="Folder"
+              value={quiz.folderId}
+              onChange={(id) => quizStore.change(quiz.id, (q) => ({ ...q, folderId: id }))}
+            />
           </div>
-          <div className="quiz-start-actions">
+          <div className="item-actions">
             <button type="button" className="btn btn-primary" onClick={() => startSitting('full')}>
               Start quiz
             </button>
             <button type="button" className="btn btn-outline" onClick={openEdit}>
               Edit questions
             </button>
-            <button type="button" className="btn btn-link" onClick={printQuiz}>
-              Print test
-            </button>
-            <button type="button" className="btn btn-link" onClick={downloadCsv}>
-              Download .csv
-            </button>
-            {onAskMake && (
-              <button type="button" className="btn btn-link" onClick={() => onAskMake(quiz)}>
-                Make more with Ask AI
-              </button>
-            )}
-            <button type="button" className="btn btn-link" onClick={() => setShareOpen((open) => !open)} aria-expanded={shareOpen} aria-controls="share-link-panel">
-              Share link
-            </button>
+            <MoreMenu
+              title={quiz.title}
+              groups={() => [
+                {
+                  id: 'use',
+                  items: [
+                    ...(onAskMake ? [{ id: 'more', label: 'Make more with Ask AI', icon: 'create' as const, run: () => onAskMake(quiz) }] : []),
+                    { id: 'share', label: 'Share link', icon: 'link', run: () => setShareOpen(true) },
+                    { id: 'print', label: 'Print test', icon: 'print', run: printQuiz },
+                    { id: 'csv', label: 'Download .csv', icon: 'download', run: downloadCsv }
+                  ]
+                },
+                { id: 'remove', items: [{ id: 'delete', label: 'Delete quiz', icon: 'trash', danger: true, run: () => setConfirmDelete(true) }] }
+              ]}
+            />
           </div>
-          {onOpenQuizMode && (
-            <div className="study-strip">
-              <div className="study-strip-head">
-                <h2 className="study-strip-title">Study these questions</h2>
-                <span className="meta">As flashcards — the first tap makes the set</span>
-              </div>
-              <StudyChips cards={quizToCards(quiz)} label="Study this quiz as flashcards" onOpen={(mode) => onOpenQuizMode(quiz, mode)} />
+          {confirmDelete && (
+            <div className="quiz-danger-zone">
+              <span>Delete this quiz?</span>
+              <button type="button" className="btn btn-outline btn-danger" onClick={deleteQuiz}>
+                Delete
+              </button>
+              <button type="button" className="btn btn-link" autoFocus onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </button>
             </div>
           )}
           {shareOpen && (
@@ -414,23 +422,15 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
               <ShareLinkDialog item={{ kind: 'quiz', title: quiz.title, questions: quiz.questions }} onClose={() => setShareOpen(false)} />
             </Suspense>
           )}
-          <div className="quiz-danger-zone">
-            {confirmDelete ? (
-              <>
-                <span>Delete this quiz?</span>
-                <button type="button" className="btn btn-danger" onClick={deleteQuiz}>
-                  Delete
-                </button>
-                <button type="button" className="btn btn-link" onClick={() => setConfirmDelete(false)}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-link btn-danger" onClick={() => setConfirmDelete(true)}>
-                Delete quiz
-              </button>
-            )}
-          </div>
+          {onOpenQuizMode && (
+            <StudyStrip
+              title="Study these questions"
+              subject="this quiz as flashcards"
+              note="As flashcards. The first tap makes the set."
+              shortfallOf={shortfallFrom(() => quizToCards(quiz))}
+              onOpen={(mode) => onOpenQuizMode(quiz, mode)}
+            />
+          )}
         </div>
       )}
 
@@ -607,7 +607,7 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
       )}
 
       {screen === 'edit' && (
-        <div className="quiz-edit">
+        <div className="quiz-edit" {...autoCapitals}>
           <p className="quiz-kicker">Quiz</p>
           {titleField}
           <h3>Edit questions</h3>
