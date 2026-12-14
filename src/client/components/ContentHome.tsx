@@ -49,7 +49,7 @@ const KIND_META: Record<
     icon: 'test',
     color: 'c-mint',
     about: 'A quiz is multiple-choice questions graded at the end. Any quiz can also become flashcards to study from.',
-    emptyAction: 'Ask AI to make a quiz'
+    emptyAction: 'New quiz'
   },
   deck: {
     title: 'Presentations',
@@ -85,6 +85,7 @@ type Props = {
   onNewSet: () => void;
   onImport: () => void;
   onNewDeck: () => void;
+  onNewQuiz: () => void;
   onGoAsk: () => void;
   onTrySample: () => void;
 };
@@ -171,9 +172,14 @@ export default function ContentHome(props: Props) {
         </button>
       </>
     ) : kind === 'quiz' ? (
-      <button type="button" className="btn btn-primary" onClick={props.onGoAsk}>
-        Ask AI to make a quiz
-      </button>
+      <>
+        <button type="button" className="btn btn-primary" onClick={props.onNewQuiz}>
+          New quiz
+        </button>
+        <button type="button" className="btn btn-outline" onClick={props.onGoAsk}>
+          Ask AI to make a quiz
+        </button>
+      </>
     ) : (
       <button type="button" className="btn btn-primary" onClick={props.onNewDeck}>
         New presentation

@@ -71,6 +71,8 @@ export type LibraryPageProps = {
   onNewNote: (folderId: string | null) => void;
   /** Start a blank presentation; absent where the screen does not offer it. */
   onNewDeck?: (folderId: string | null) => void;
+  /** Start a quiz by hand, in the open folder. */
+  onNewQuiz?: (folderId: string | null) => void;
   onNewSet: (folderId: string | null) => void;
   onAskAi: (folderId: string | null) => void;
   onReview: () => void;
@@ -607,6 +609,7 @@ export default function LibraryPage(props: LibraryPageProps) {
   const newItems: Array<[string, () => void]> = [
     ['Note', () => props.onNewNote(currentId)],
     ...(props.onNewDeck ? [['Presentation', () => props.onNewDeck!(currentId)] as [string, () => void]] : []),
+    ...(props.onNewQuiz ? [['Quiz', () => props.onNewQuiz!(currentId)] as [string, () => void]] : []),
     ['Study set', () => props.onNewSet(currentId)],
     [
       'Folder',

@@ -191,7 +191,7 @@ export default function App() {
     const initialSetId = initialOpen.setId;
   const quizTitle = generationInput ? titleFromMarkdown(generationInput.sourceMarkdown) : 'Current set';
   const modeLabel = labelForMode(mode);
-  const { view, setView, itemId, settingsSection, reviewReturn, goTo, openRoute, openSettings, openSet, openFolder, newNote, newDeck, startEditingDeckId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, openReview, closeReview, openMode, replaceRoute, buildCommands } = useNavigation({ recent, recentRef, folders, notes, quizzes, mode, setMode, setEditingBlanks, openSetId, pickUpHidden, setPickUpHidden, startQuiz, moveSets, updateRecent, saveCards, showToast, setImportOpen, setAskOpen, setNotice, invalidateInFlight, setBusy, studyRef, initialRoute, initialSetId, initialHasExercise: Boolean(initialOpen.session?.exercise), paletteOpen, askOpen, totalDue, quizTitle, modeLabel, theme, toggleTheme, appearance, setAppearance });
+  const { view, setView, itemId, settingsSection, reviewReturn, goTo, openRoute, openSettings, openSet, openFolder, newNote, newDeck, startEditingDeckId, newQuiz, startEditingQuizId, newFolder, newSet, makeSetFromNote, openNoteInMode, openQuizInMode, openDeckInMode, openReview, closeReview, openMode, replaceRoute, buildCommands } = useNavigation({ recent, recentRef, folders, notes, quizzes, mode, setMode, setEditingBlanks, openSetId, pickUpHidden, setPickUpHidden, startQuiz, moveSets, updateRecent, saveCards, showToast, setImportOpen, setAskOpen, setNotice, invalidateInFlight, setBusy, studyRef, initialRoute, initialSetId, initialHasExercise: Boolean(initialOpen.session?.exercise), paletteOpen, askOpen, totalDue, quizTitle, modeLabel, theme, toggleTheme, appearance, setAppearance });
   const reviewOpen = view === 'review';
   const hasExercise = Boolean(exercise);
   const showSet = view === 'set' && hasExercise;
@@ -292,7 +292,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
       </a>
       <div className={`stage${railOpen ? '' : ' is-rail-closed'}${iconRail ? ' is-icon-rail' : ''}${(askOpen || askRunning) && view !== 'ask' ? ' has-dock' : ''}`}>
         {/* ── Rail: brand and navigation only ─────────────────────────── */}
-        <Sidebar railOpen={railOpen} setRailOpen={setRailOpen} closeRailButtonRef={closeRailButton} view={view} homeActive={homeActive} iconRail={iconRail} phoneBar={phoneBar} folders={folders} itemId={itemId} recent={recent} totalDue={totalDue} reviewOpen={reviewOpen} generationInput={generationInput} quizTitle={quizTitle} showSet={showSet} blanksLength={blanks.length} answeredCount={answeredCount} apiOnline={apiOnline} theme={theme} toggleTheme={toggleTheme} newNote={newNote} newDeck={newDeck} newSet={newSet} newFolder={newFolder} notes={notes} quizzes={quizzes} openSettings={openSettings} setPaletteOpen={setPaletteOpen} goTo={goTo} openReview={openReview} openFolder={openFolder} openMode={openMode} />
+        <Sidebar railOpen={railOpen} setRailOpen={setRailOpen} closeRailButtonRef={closeRailButton} view={view} homeActive={homeActive} iconRail={iconRail} phoneBar={phoneBar} folders={folders} itemId={itemId} recent={recent} totalDue={totalDue} reviewOpen={reviewOpen} generationInput={generationInput} quizTitle={quizTitle} showSet={showSet} blanksLength={blanks.length} answeredCount={answeredCount} apiOnline={apiOnline} theme={theme} toggleTheme={toggleTheme} newNote={newNote} newDeck={newDeck} newQuiz={newQuiz} newSet={newSet} newFolder={newFolder} notes={notes} quizzes={quizzes} openSettings={openSettings} setPaletteOpen={setPaletteOpen} goTo={goTo} openReview={openReview} openFolder={openFolder} openMode={openMode} />
 
         {/* ── Main: one centred column ─────────────────────────────────── */}
         <main className={view === 'ask' ? 'main is-chat' : 'main'} id="document-panel" tabIndex={-1}>
@@ -353,6 +353,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onOpenDeckMode={(deck, next) => void openDeckInMode(deck, next)}
                 onNewNote={(folderId) => newNote(folderId)}
                 onNewDeck={(folderId) => newDeck(folderId)}
+                onNewQuiz={(folderId) => newQuiz(folderId)}
                 onNewSet={newSet}
                 onAskAi={(folderId) => askAi('', null, undefined, { make: true, folderId: folderId ?? undefined })}
                 onReview={openReview}
@@ -422,6 +423,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                   setImportOpen(true);
                 }}
                 onNewDeck={() => newDeck()}
+                onNewQuiz={() => newQuiz()}
                 onGoAsk={() => goTo('ask')}
                 onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
               />
@@ -555,6 +557,7 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
                 onAskMake={(quiz) => askAi('', null, undefined, { make: true, quizId: quiz.id, folderId: quiz.folderId ?? undefined })}
                 showToast={showToast}
+                startEditing={startEditingQuizId === itemId}
               />
             )}
 

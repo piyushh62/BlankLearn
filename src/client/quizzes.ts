@@ -142,6 +142,19 @@ export function createQuiz(input: { title: string; questions: readonly unknown[]
   return quiz;
 }
 
+/**
+ * Start a quiz by hand, without AI: one starter question to overwrite, since
+ * a saved quiz always holds at least one usable question. The page opens it
+ * in the question editor.
+ */
+export function createBlankQuiz(folderId: string | null = null): Quiz | null {
+  return createQuiz({
+    title: 'Untitled quiz',
+    folderId,
+    questions: [{ prompt: 'Write your question here', choices: ['The right answer', 'A wrong answer'], answer: 0, why: '' }]
+  });
+}
+
 // A cell starting with = + - or @ runs as a formula when the CSV is opened
 // in a spreadsheet (CSV injection); the standard mitigation is a leading
 // apostrophe, which spreadsheets read as plain text. Kept in sync with the

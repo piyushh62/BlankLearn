@@ -7,10 +7,12 @@ type Props = {
   onFolder: (name: string) => void;
   /** Start a blank presentation; absent where the screen does not offer it. */
   onPresentation?: () => void;
+  /** Start a quiz by hand; absent where the screen does not offer it. */
+  onQuiz?: () => void;
 };
 
 /** The sidebar's "New" button: everything the learner can start, none of it assumed. */
-export default function NewMenu({ onNote, onSet, onFolder, onPresentation }: Props) {
+export default function NewMenu({ onNote, onSet, onFolder, onPresentation, onQuiz }: Props) {
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
@@ -55,6 +57,7 @@ export default function NewMenu({ onNote, onSet, onFolder, onPresentation }: Pro
     { icon: 'note', label: 'Note', hint: 'Write something down', run: () => choose(onNote) },
     { icon: 'flashcards', label: 'Study set', hint: 'Flashcards and practice', run: () => choose(onSet) },
     ...(onPresentation ? [{ icon: 'slides' as IconName, label: 'Presentation', hint: 'Slides you can edit', run: () => choose(onPresentation) }] : []),
+    ...(onQuiz ? [{ icon: 'test' as IconName, label: 'Quiz', hint: 'Multiple-choice questions', run: () => choose(onQuiz) }] : []),
     { icon: 'folder', label: 'Folder', hint: 'For a class or a unit', run: () => setNaming(true) }
   ];
 

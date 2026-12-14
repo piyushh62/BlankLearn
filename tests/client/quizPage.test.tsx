@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import QuizPage from '../../src/client/components/QuizPage';
 import { today } from '../../src/client/progress';
-import { createQuiz, dueQuizQuestions, quizStore, recordQuiz, recordQuizOutcomes, type QuizQuestion } from '../../src/client/quizzes';
+import { createBlankQuiz, createQuiz, dueQuizQuestions, quizStore, recordQuiz, recordQuizOutcomes, type QuizQuestion } from '../../src/client/quizzes';
 import { WHY_WRONG, type AskContext } from '../../src/client/ai/ask';
 
 vi.mock('../../src/client/components/FolderPicker', async () => {
@@ -367,5 +367,43 @@ describe('QuizPage editing and deleting', () => {
     expect(toast.text).toBe('Quiz deleted.');
     toast.undo?.();
     expect(is(quiz.id)?.title).toBe('Cells');
+  });
+});
+
+describe('a quiz started by hand (no AI)', () => {
+  it('createBlankQuiz saves a playable quiz in the given folder', () => {
+    const quiz = createBlankQuiz('folder1');
+    expect(quiz).not.toBeNull();
+    expect(quizStore.get(quiz!.id)).toMatchObject({ title: 'Untitled quiz', folderId: 'folder1' });
+    expect(quiz!.questions).toHaveLength(1);
+    expect(quiz!.questions[0]!.choices).toHaveLength(2);
+  });
+
+  it('opens in the question editor on one empty question, and saving replaces the starter', () => {
+    const quiz = createBlankQuiz()!;
+    const showToast = vi.fn();
+    render(<QuizPage quizId={quiz.id} onBack={vi.fn()} onDeleted={vi.fn()} showToast={showToast} startEditing />);
+    expect(screen.getByRole('heading', { name: 'Edit questions' })).toBeTruthy();
+    expect((screen.getByLabelText('Quiz title') as HTMLInputElement).value).toBe('Untitled quiz');
+    expect((screen.getByLabelText('Prompt for question 1') as HTMLTextAreaElement).value).toBe('');
+
+    // Saving the empty question is refused with the usual rule.
+    fireEvent.click(screen.getByRole('button', { name: 'Save questions' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/needs a prompt/);
+
+    fireEvent.change(screen.getByLabelText('Prompt for question 1'), { target: { value: 'Which gas do plants take in?' } });
+    fireEvent.change(screen.getByLabelText('Choice 1 for question 1'), { target: { value: 'Carbon dioxide' } });
+    fireEvent.change(screen.getByLabelText('Choice 2 for question 1'), { target: { value: 'Helium' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save questions' }));
+    expect(showToast).toHaveBeenCalledWith({ text: 'Quiz saved.' });
+    expect(is(quiz.id)!.questions).toEqual([{ prompt: 'Which gas do plants take in?', choices: ['Carbon dioxide', 'Helium'], answer: 0, why: '' }]);
+    expect(screen.getByRole('button', { name: 'Start quiz' })).toBeTruthy();
+  });
+
+  it('an existing quiz still opens on its start screen', () => {
+    const quiz = seedQuiz();
+    renderPage(quiz.id);
+    expect(screen.getByRole('button', { name: 'Start quiz' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Edit questions' })).toBeNull();
   });
 });

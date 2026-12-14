@@ -41,6 +41,7 @@ describe('the local mock AI server', () => {
       'mock-omni',
       'mock-omni-create',
       'mock-pack',
+      'mock-quickmake',
       'mock-recall',
       'mock-recall-bad',
       'mock-robust-retry',

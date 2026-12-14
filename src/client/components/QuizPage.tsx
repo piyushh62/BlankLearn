@@ -31,11 +31,14 @@ type Props = {
   /** Study this quiz as flashcards (making the card set on first tap); absent without the Study strip. */
   onOpenQuizMode?: (quiz: Quiz, mode: StudyModeId) => void;
   showToast: (t: ToastValue) => void;
+  /** A quiz just started by hand opens in the question editor, on one empty question. */
+  startEditing?: boolean;
 };
 
 type Screen = 'start' | 'play' | 'results' | 'edit';
 /** `origin` is the question's index before editing (null for a newly added one), so its review history follows it. */
 type DraftQuestion = { prompt: string; choices: string[]; answer: number; why: string; origin: number | null };
+const blankQuestion = (origin: number | null): DraftQuestion => ({ prompt: '', choices: ['', ''], answer: 0, why: '', origin });
 
 const LETTERS = 'ABCDEF';
 
@@ -49,11 +52,11 @@ const pct = (correct: number, total: number) => (total ? Math.round((correct / t
  * checking at the end), the right answer tracked through each shuffle, the
  * missed ones to retry, and finished sittings recorded as best and last.
  */
-export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, onOpenQuizMode, showToast }: Props) {
+export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, onOpenQuizMode, showToast, startEditing = false }: Props) {
   const quizzes = quizStore.useAll();
   const quiz = quizzes.find((q) => q.id === quizId) ?? null;
 
-  const [screen, setScreen] = useState<Screen>('start');
+  const [screen, setScreen] = useState<Screen>(startEditing ? 'edit' : 'start');
   const [shuffle, setShuffle] = useState(true);
   const [exam, setExam] = useState(false);
   const [sitting, setSitting] = useState<{ seed: number; order: number[]; kind: 'full' | 'missed' } | null>(null);
@@ -63,7 +66,8 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
   const [titleDraft, setTitleDraft] = useState(() => quizStore.get(quizId)?.title ?? '');
   const titleDirty = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [draft, setDraft] = useState<DraftQuestion[]>([]);
+  // The starter question a hand-made quiz is saved with is replaced by an empty one to fill in.
+  const [draft, setDraft] = useState<DraftQuestion[]>(() => (startEditing ? [blankQuestion(0)] : []));
   const [editError, setEditError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
@@ -73,7 +77,12 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
   const nextRef = useRef<HTMLButtonElement>(null);
   const regionRef = useRef<HTMLElement>(null);
 
+  // Reset when the page switches to another quiz, not on mount, so a quiz
+  // started by hand stays in its question editor.
+  const shownQuizId = useRef(quizId);
   useEffect(() => {
+    if (shownQuizId.current === quizId) return;
+    shownQuizId.current = quizId;
     setScreen('start');
     setSitting(null);
     setPos(0);
@@ -302,6 +311,33 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
     );
   }
 
+  /** The quiz's name, editable on the start screen and in the question editor. */
+  const titleField = (
+    <>
+      <label className="sr-only" htmlFor="quiz-title">
+        Quiz title
+      </label>
+      <input
+        id="quiz-title"
+        className="quiz-title-input"
+        value={titleDraft}
+        maxLength={120}
+        onChange={(event) => {
+          titleDirty.current = true;
+          setTitleDraft(event.target.value);
+        }}
+        onBlur={commitTitle}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitTitle();
+            (event.target as HTMLInputElement).blur();
+          }
+        }}
+      />
+    </>
+  );
+
   return (
     <VisualHostContext.Provider value={host}>
     <section className="quiz-page" aria-label={quiz.title} ref={regionRef}>
@@ -312,27 +348,7 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
       {screen === 'start' && (
         <div className="quiz-start">
           <p className="quiz-kicker">Quiz</p>
-          <label className="sr-only" htmlFor="quiz-title">
-            Quiz title
-          </label>
-          <input
-            id="quiz-title"
-            className="quiz-title-input"
-            value={titleDraft}
-            maxLength={120}
-            onChange={(event) => {
-              titleDirty.current = true;
-              setTitleDraft(event.target.value);
-            }}
-            onBlur={commitTitle}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                commitTitle();
-                (event.target as HTMLInputElement).blur();
-              }
-            }}
-          />
+          {titleField}
           <p className="quiz-meta">
             <span>
               {quiz.questions.length} {quiz.questions.length === 1 ? 'question' : 'questions'}
@@ -592,6 +608,8 @@ export default function QuizPage({ quizId, onBack, onDeleted, onAsk, onAskMake, 
 
       {screen === 'edit' && (
         <div className="quiz-edit">
+          <p className="quiz-kicker">Quiz</p>
+          {titleField}
           <h3>Edit questions</h3>
           <p className="meta">Markdown works here: `code`, ```code blocks```, $math$ and tables.</p>
           {editError && (

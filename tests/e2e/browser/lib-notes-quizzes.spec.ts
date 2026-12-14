@@ -408,17 +408,27 @@ test('quiz: delete asks first, then Undo brings it back', async ({ page }) => {
   await expect(library.getByText('Cell quiz', { exact: true })).toBeVisible();
 });
 
-// BUG: there is no way to start a quiz by hand. The Quizzes home offers only
-// "Ask AI to make a quiz" and the Library/sidebar New menus have no Quiz
-// item, so a learner without AI cannot author a quiz at all — expected a
-// manual "New quiz" (Library New menu and Quizzes home), like New note /
-// New presentation. See src/client/components/ContentHome.tsx:89 and
-// src/client/components/LibraryPage.tsx (newItems).
+// A learner without AI can author a quiz: New quiz on the Quizzes home opens
+// the question editor on one empty question, and the saved quiz plays.
 test('quiz: a learner can start a new quiz by hand, without AI', async ({ page }) => {
-  test.fail();
-  // BUG: no manual create control exists; this lookup is expected to fail.
   await seedRich(page);
   await page.goto('/#/quizzes');
-  await page.getByRole('button', { name: /New quiz|Create.*quiz|Blank quiz/i }).click({ timeout: 5_000 });
+  await page.getByRole('main').getByRole('button', { name: 'New quiz', exact: true }).click();
+  await expect(page).toHaveURL(/#\/quiz\/[a-z0-9]+$/);
   await expect(page.getByLabel('Quiz title')).toBeVisible();
+  await expect(page.getByLabel('Prompt for question 1')).toHaveValue('');
+
+  await page.getByLabel('Quiz title').fill('Hand-made quiz');
+  await page.getByLabel('Quiz title').press('Enter');
+  await page.getByLabel('Prompt for question 1').fill('Which gas do plants take in?');
+  await page.getByLabel('Choice 1 for question 1').fill('Carbon dioxide');
+  await page.getByLabel('Choice 2 for question 1').fill('Helium');
+  await page.getByRole('button', { name: 'Save questions' }).click();
+  await expect(page.getByText('Quiz saved.')).toBeVisible();
+  await expect(page.getByLabel('Quiz title')).toHaveValue('Hand-made quiz');
+  await expect(page.locator('.quiz-meta')).toContainText('1 question');
+
+  // It is listed on the Quizzes home and in the sidebar's New menu path.
+  await page.goto('/#/quizzes');
+  await expect(page.getByRole('main').getByText('Hand-made quiz')).toBeVisible();
 });
