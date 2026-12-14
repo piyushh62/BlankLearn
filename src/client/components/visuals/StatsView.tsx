@@ -221,7 +221,7 @@ function ActivityView({ sources, today, days, showData }: { sources: StatsSource
       )}
       <div className="vis-actions">
         <a className="btn btn-sm btn-outline" href="#/dashboard">
-          Open dashboard →
+          Open Progress →
         </a>
       </div>
     </>

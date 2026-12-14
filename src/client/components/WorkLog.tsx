@@ -14,11 +14,18 @@ export function formatWorkMs(ms: number): string {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** Whether a later call in the same turn succeeded at the same job after this failed row. */
+/**
+ * Whether a later call in the same turn succeeded at the same job after this
+ * failed row: the same tool and, when the failed call named its job (a title,
+ * name or topic), the same job, so a failed "Cells" set is not counted as
+ * retried by a later "Plants" set.
+ */
 export function wasRetriedLater(actions: readonly ActionRecord[], index: number): boolean {
   const a = actions[index];
   if (!a || a.state !== 'failed' || a.undone) return false;
-  return actions.slice(index + 1).some((b) => b.tool === a.tool && b.state === 'done' && !b.undone);
+  return actions
+    .slice(index + 1)
+    .some((b) => b.tool === a.tool && b.state === 'done' && !b.undone && (a.job === undefined || b.job === a.job));
 }
 
 /** The row text a learner reads: a friendly tool name where an old record kept the raw "Use …" summary. */

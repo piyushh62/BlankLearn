@@ -15,6 +15,7 @@ import {
   searchConversations,
   type Conversation
 } from '../../src/client/ai/conversations';
+import { cardsFromReply } from '../../src/client/ai/chat';
 import { CREATIONS_KEY, CREATE_KEY, loadCreations, saveCreations, parseCreations } from '../../src/client/ai/create';
 
 const KEY = 'sk-test-never-store-1234567890';
@@ -212,6 +213,21 @@ describe('saved creations migrate into Ask AI chats', () => {
     expect(text).toContain('```quiz');
     expect(text).toContain('A Tiny Powerhouse');
     expect(text).not.toContain('"transcript"');
+  });
+
+  it('keeps migrated cards whole when a definition spans lines or a term holds a pipe', () => {
+    const reply = JSON.stringify({
+      cards: [
+        { term: 'Absolute value |x|', definition: 'distance from zero\non the number line' },
+        { term: 'A | B', definition: 'either one' },
+        'Plain line\nsplit'
+      ]
+    });
+    const chat = conversationFromCreation(creation([{ role: 'assistant', content: reply }]));
+    expect(cardsFromReply(chat.messages[0]!.content)).toEqual([
+      { term: 'Absolute value \u2223x\u2223', definition: 'distance from zero on the number line' },
+      { term: 'A \u2223 B', definition: 'either one' }
+    ]);
   });
 
   it('migrates once: a second run adds nothing and the chats survive a save round trip', () => {

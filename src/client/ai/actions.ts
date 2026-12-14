@@ -42,7 +42,31 @@ export type ActionRecord = {
   startedAt?: number;
   /** How long the call took once it settled, for the work log. */
   ms?: number;
+  /**
+   * What the call was about (its title, name or topic, lower-cased), so a
+   * failed call only counts as retried when a later call did the same job.
+   */
+  job?: string;
 };
+
+/** A call's job key from its raw arguments (an object or its JSON text); undefined when it names none. */
+export function jobKey(args: unknown): string | undefined {
+  let value = args;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const r = value as Record<string, unknown>;
+  for (const key of ['title', 'name', 'topic']) {
+    const v = r[key];
+    if (typeof v === 'string' && v.trim()) return v.trim().toLowerCase().slice(0, 120);
+  }
+  return undefined;
+}
 
 /**
  * Write tools the learner may let run without a card. A tool that deletes
@@ -83,7 +107,7 @@ export const TOOL_LABELS: Record<string, string> = {
   search_sets: 'Search your sets',
   get_set: 'Read a set',
   get_progress: 'Check your progress',
-  get_dashboard: 'Check your dashboard',
+  get_dashboard: 'Check your progress',
   list_library: 'Look at your library',
   read_note: 'Read a note',
   search: 'Search your library',
@@ -188,6 +212,7 @@ export function parseActions(value: unknown): ActionRecord[] | undefined {
     const startedAt = typeof r.startedAt === 'number' && Number.isFinite(r.startedAt) && r.startedAt > 0 ? r.startedAt : undefined;
     const ms =
       !interrupted && typeof r.ms === 'number' && Number.isFinite(r.ms) && r.ms >= 0 && r.ms < 3_600_000 ? Math.round(r.ms) : undefined;
+    const job = text(r.job, 120);
     out.push({
       id,
       tool,
@@ -198,6 +223,7 @@ export function parseActions(value: unknown): ActionRecord[] | undefined {
       ...(techDetail ? { techDetail } : {}),
       ...(href ? { href } : {}),
       ...(r.undone === true ? { undone: true } : {}),
+      ...(job ? { job } : {}),
       ...(created ? { created } : {}),
       ...(startedAt ? { startedAt } : {}),
       ...(ms !== undefined ? { ms } : {})

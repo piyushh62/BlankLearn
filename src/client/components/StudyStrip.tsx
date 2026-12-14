@@ -81,13 +81,15 @@ function useSetCards(set: RecentQuiz | null): ModeCard[] | null {
 }
 
 function useNoteCards(note: Note | null, sets: readonly RecentQuiz[]): ModeCard[] | null {
-  const linked = note?.setId ? sets.find((s) => s.id === note.setId) ?? null : null;
+  // The note's set, by its current or pre-#276 id. A link to a set that was
+  // since deleted counts as no link: the note's own text decides readiness.
+  const linked = note?.setId ? sets.find((s) => s.id === note.setId || s.legacyId === note.setId) ?? null : null;
   const linkedCards = useSetCards(linked);
   const [ownCards, setOwnCards] = useState<ModeCard[] | null>(null);
   const markdown = note ? noteMarkdown(note) : '';
   const noteId = note?.id ?? null;
   useEffect(() => {
-    if (!note || note.setId || !markdown.trim()) {
+    if (!note || linked || !markdown.trim()) {
       setOwnCards([]);
       return;
     }
@@ -104,9 +106,9 @@ function useNoteCards(note: Note | null, sets: readonly RecentQuiz[]): ModeCard[
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteId, markdown, Boolean(note?.setId)]);
+  }, [noteId, markdown, Boolean(linked)]);
   if (!note) return [];
-  if (note.setId) return linkedCards;
+  if (linked) return linkedCards;
   return ownCards;
 }
 

@@ -257,14 +257,19 @@ function creationContent(content: string): string {
   if (typeof r.transcript === 'string' && r.transcript.trim()) parts.push(r.transcript.trim());
   if (typeof r.notes === 'string' && r.notes.trim()) parts.push(r.notes.trim());
   if (Array.isArray(r.cards) && r.cards.length) {
+    // One card per line, split at the first " | " when saved: line breaks fold
+    // to spaces, and a pipe inside a term becomes "∣" (U+2223), which reads the
+    // same but is not a separator, so `|x|` and "A | B" terms survive whole.
+    const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim();
     const lines = r.cards
       .map((card) => {
-        if (typeof card === 'string') return card;
+        if (typeof card === 'string') return oneLine(card);
         if (!card || typeof card !== 'object') return '';
         const c = card as Record<string, unknown>;
         const term = typeof c.term === 'string' ? c.term : typeof c.front === 'string' ? c.front : '';
         const def = typeof c.definition === 'string' ? c.definition : typeof c.back === 'string' ? c.back : '';
-        return term ? `${term} | ${def}` : '';
+        const cleanTerm = oneLine(term).replace(/\|/g, '\u2223');
+        return cleanTerm ? `${cleanTerm} | ${oneLine(def)}` : '';
       })
       .filter(Boolean);
     if (lines.length) parts.push(['```cards', ...lines, '```'].join('\n'));

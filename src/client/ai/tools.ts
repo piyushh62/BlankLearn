@@ -278,7 +278,7 @@ const getDashboard: RegisteredTool<Record<string, never>> = {
   schema: NONE,
   validate: z.object({}) as unknown as z.ZodType<Record<string, never>>,
   permission: 'read',
-  summary: () => 'Check your dashboard',
+  summary: () => 'Check your progress',
   handler: async (_input, context) => {
     const day = context.today();
     const sets = context.sets();

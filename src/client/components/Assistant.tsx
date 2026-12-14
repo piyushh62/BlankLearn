@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from '
 import MessageJump, { type JumpEntry } from './MessageJump';
 import { clearRequestedChat, onChatRequest, publishChats, requestedChat } from '../ai/chatIndex';
 import { capTextGrowth } from '../capText';
-import { CANCELLED_RESULT, createdItems, resultDetail, resultHref, toolLabel, type ActionRecord, type AppTools } from '../ai/actions';
+import { CANCELLED_RESULT, createdItems, jobKey, resultDetail, resultHref, toolLabel, type ActionRecord, type AppTools } from '../ai/actions';
 import { runAgent, stopNote, type ToolRunner } from '../ai/agent';
 import { withContext, type AskContext } from '../ai/ask';
 import {
@@ -1017,13 +1017,15 @@ export default function Assistant({
         : known.permission === 'write'
           ? 'The AI sent this in the wrong shape, so it was not saved.'
           : 'The AI sent this in the wrong shape, so it did not run.';
-      setActions([...liveRef.current, { id: call.id, tool: call.name, summary: toolLabel(call.name), write: false, state: 'failed', detail, techDetail: first.error, startedAt: now, ms: 0 }]);
+      const job = jobKey(args);
+      setActions([...liveRef.current, { id: call.id, tool: call.name, summary: toolLabel(call.name), write: false, state: 'failed', detail, techDetail: first.error, startedAt: now, ms: 0, ...(job ? { job } : {}) }]);
       return { error: first.error };
     }
     let prepared = first;
     const write = prepared.tool.permission === 'write';
     const ask = write && confirmSaves;
-    setActions([...liveRef.current, { id: call.id, tool: prepared.tool.name, summary: prepared.summary, write, state: ask ? 'proposed' : 'running', startedAt: Date.now() }]);
+    const job = jobKey(args);
+    setActions([...liveRef.current, { id: call.id, tool: prepared.tool.name, summary: prepared.summary, write, state: ask ? 'proposed' : 'running', startedAt: Date.now(), ...(job ? { job } : {}) }]);
     if (ask) {
       setPending((p) => ({ ...p, [call.id]: { tool: prepared.tool.name, input: prepared.input } }));
       let decision: Decision;

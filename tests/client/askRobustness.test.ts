@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { TOOLS_PROMPT } from '../../src/client/ai/chat';
 import { coerceToolArguments, describeIssues, findTool, prepareCall } from '../../src/client/ai/tools';
-import { failureText, toolLabel, type ActionRecord } from '../../src/client/ai/actions';
+import { failureText, jobKey, toolLabel, type ActionRecord } from '../../src/client/ai/actions';
 import { summarizeWork, wasRetriedLater } from '../../src/client/components/WorkLog';
 
 const SET_ID = 'abc123d4';
@@ -162,6 +162,19 @@ describe('work log failure wording helpers', () => {
     expect(wasRetriedLater([doneSame, failed], 1)).toBe(false);
     expect(summarizeWork({ ms: 8000, actions: [failed, doneOther] })).toContain('1 failed');
     expect(summarizeWork({ ms: 8000, actions: [failed, doneSame] })).not.toContain('failed');
+  });
+
+  it('a failed call counts as retried only when a later success did the same job', () => {
+    const failedCells = record({ id: 'b1', tool: 'create_set', state: 'failed', job: jobKey('{"title":"Cells","cards":"oops"}') });
+    const donePlants = record({ id: 'b2', tool: 'create_set', state: 'done', job: jobKey({ title: 'Plants', cards: [] }) });
+    const doneCells = record({ id: 'b3', tool: 'create_set', state: 'done', job: jobKey({ title: '  cells ', cards: [] }) });
+    expect(failedCells.job).toBe('cells');
+    expect(wasRetriedLater([failedCells, donePlants], 0)).toBe(false);
+    expect(summarizeWork({ ms: 8000, actions: [failedCells, donePlants] })).toContain('1 failed');
+    expect(wasRetriedLater([failedCells, donePlants, doneCells], 0)).toBe(true);
+    // A failed call that named no job keeps the same-tool rule.
+    expect(wasRetriedLater([record({ id: 'b4', tool: 'create_set', state: 'failed' }), donePlants], 0)).toBe(true);
+    expect(jobKey('not json')).toBeUndefined();
   });
 
   it('the system prompt tells the model to resend the same content, never shrink it', () => {
