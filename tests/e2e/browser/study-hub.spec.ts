@@ -45,12 +45,15 @@ const MODES: Array<{ name: RegExp; route: string; marker: (page: import('@playwr
   }
 ];
 
-test('the empty hub explains itself and offers a start', async ({ page }) => {
+test('the empty hub offers a start and studies the sample', async ({ page }) => {
   await page.goto('/#/study');
-  await expect(page.getByText(/Nothing to study yet\./)).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Learn: Add a set, note or quiz first/ })).toBeDisabled();
+  await expect(page.getByText(/these open with sample biology cards/)).toBeVisible();
   await page.getByRole('button', { name: 'Paste notes' }).click();
   await expect(page.getByLabel('Your notes')).toBeVisible();
+  await page.goto('/#/study');
+  await page.getByRole('navigation', { name: 'Study modes' }).getByRole('button', { name: /^Learn/ }).click();
+  await expect(page).toHaveURL(/#\/set\/sample000\/learn$/);
+  await expect(page.getByText(/needs/)).toHaveCount(0);
 });
 
 test('every study mode opens from the hub for a set', async ({ page }) => {

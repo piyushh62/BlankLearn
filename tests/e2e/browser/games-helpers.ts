@@ -329,7 +329,8 @@ export async function playTrueFalse(page: Page): Promise<void> {
   for (let guard = 0; guard < 140; guard++) {
     if (await page.getByRole('button', { name: 'Play again' }).isVisible().catch(() => false)) break;
     const trueBtn = page.getByRole('button', { name: 'True', exact: true });
-    if (!(await trueBtn.isEnabled().catch(() => false))) {
+    // The round can end between these two checks; without a limit this waits for a button that is gone.
+    if (!(await trueBtn.isEnabled({ timeout: 1_000 }).catch(() => false))) {
       await page.waitForTimeout(250);
       continue;
     }

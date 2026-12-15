@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { SAMPLE_ID } from '../appShared';
 import { modeShortfall } from '../games';
 import { GAME_MODE_IDS, STUDY_MODE_IDS, type StudyModeId } from '../modes';
 import { noteStore, type Note } from '../notes';
@@ -7,14 +8,30 @@ import { loadProgress } from '../studyStore';
 import type { Quiz } from '../quizzes';
 import { quizStore } from '../quizzes';
 import type { RecentQuiz } from '../recent';
+import { SAMPLE_MARKDOWN } from '../sample';
 import { pickDefaultSetId } from '../studyNav';
+import { DEFAULT_DIFFICULTY } from './BlankLevel';
 import ModeTiles from './ModeTiles';
 import { StudyItemChooser, useItemCards, type StudyItemChoice } from './StudyStrip';
+
+const SAMPLE_SET: RecentQuiz = {
+  id: SAMPLE_ID,
+  title: 'Cellular respiration (sample)',
+  sourceMarkdown: SAMPLE_MARKDOWN,
+  difficulty: DEFAULT_DIFFICULTY,
+  blankCount: 0,
+  updatedAt: 0,
+  score: null
+};
+
+/** The built-in sample, so every mode can be tried with no cards of your own; null once it is in the library. */
+export const sampleFor = (sets: readonly RecentQuiz[]): RecentQuiz | null =>
+  sets.some((set) => set.id === SAMPLE_ID || set.sourceMarkdown === SAMPLE_MARKDOWN) ? null : SAMPLE_SET;
 
 /**
  * Which item the hubs study: the learner's pick while it still exists, else
  * the set being studied now, else the most recently studied set, else the
- * first note or quiz.
+ * first note or quiz, else the built-in sample.
  */
 export function useStudyChoice(
   sets: readonly RecentQuiz[],
@@ -22,12 +39,12 @@ export function useStudyChoice(
   quizzes: readonly Quiz[],
   openSetId: string | null,
   day: number
-): [StudyItemChoice | null, (choice: StudyItemChoice) => void] {
+): [StudyItemChoice, (choice: StudyItemChoice) => void] {
   const [picked, setPicked] = useState<StudyItemChoice | null>(null);
-  const exists = (choice: StudyItemChoice | null): boolean =>
+  const exists = (choice: StudyItemChoice | null): choice is StudyItemChoice =>
     choice !== null &&
     (choice.kind === 'set'
-      ? sets.some((set) => set.id === choice.id)
+      ? choice.id === SAMPLE_ID || sets.some((set) => set.id === choice.id)
       : choice.kind === 'note'
         ? notes.some((note) => note.id === choice.id)
         : quizzes.some((quiz) => quiz.id === choice.id));
@@ -41,10 +58,25 @@ export function useStudyChoice(
     if (setId) return { kind: 'set', id: setId } as StudyItemChoice;
     if (notes.length) return { kind: 'note', id: notes[0].id } as StudyItemChoice;
     if (quizzes.length) return { kind: 'quiz', id: quizzes[0].id } as StudyItemChoice;
-    return null;
+    return { kind: 'set', id: SAMPLE_ID } as StudyItemChoice;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sets, notes, quizzes, openSetId, day]);
   return [exists(picked) ? picked : fallback, setPicked];
+}
+
+/** The ways to get cards of your own, under the sample. */
+export function MakeYourOwn({ onGoHome, onGoAsk }: { onGoHome: () => void; onGoAsk: () => void }) {
+  return (
+    <div className="study-empty-start">
+      <h2 className="study-strip-title">Use your own cards</h2>
+      <button type="button" className="btn btn-primary" onClick={onGoHome}>
+        Paste notes
+      </button>
+      <button type="button" className="btn btn-outline" onClick={onGoAsk}>
+        Ask AI to make cards
+      </button>
+    </div>
+  );
 }
 
 type Props = {
@@ -57,7 +89,6 @@ type Props = {
   onOpenQuizMode: (quiz: Quiz, mode: StudyModeId) => void;
   onGoReview: () => void;
   onGoGames: () => void;
-  onTrySample: () => void;
   onGoAsk: () => void;
   onGoHome: () => void;
 };
@@ -67,9 +98,9 @@ export default function StudyHub(props: Props) {
   const notes = noteStore.useAll();
   const quizzes = quizStore.useAll();
   const [choice, setChoice] = useStudyChoice(props.sets, notes, quizzes, props.openSetId, props.day);
-  const cards = useItemCards(choice, props.sets, notes, quizzes);
+  const sample = sampleFor(props.sets);
+  const cards = useItemCards(choice, sample ? [...props.sets, sample] : props.sets, notes, quizzes);
   const open = (mode: StudyModeId) => {
-    if (!choice) return;
     if (choice.kind === 'set') props.onOpenSetMode(choice.id, mode);
     else if (choice.kind === 'note') {
       const note = notes.find((n) => n.id === choice.id);
@@ -80,7 +111,7 @@ export default function StudyHub(props: Props) {
     }
   };
   const statOf = (mode: StudyModeId): string | null => {
-    if (mode !== 'flashcards' || choice?.kind !== 'set') return null;
+    if (mode !== 'flashcards' || choice.kind !== 'set') return null;
     const progress = loadProgress(choice.id);
     const known = Object.values(progress.mastery).filter((level) => level === 3).length;
     return progress.cardCount ? `${known} of ${progress.cardCount} known` : null;
@@ -107,28 +138,10 @@ export default function StudyHub(props: Props) {
         </button>
       </div>
 
-      {empty ? (
-        <>
-          <p className="meta">Nothing to study yet. Make something first, then every way in opens on it.</p>
-          <ModeTiles kind="study" onOpen={open} stateOf={() => ({ shortfall: 'Add a set, note or quiz first' })} />
-          <div className="study-empty-start">
-            <button type="button" className="btn btn-primary" onClick={props.onTrySample}>
-              Try the sample
-            </button>
-            <button type="button" className="btn btn-outline" onClick={props.onGoHome}>
-              Paste notes
-            </button>
-            <button type="button" className="btn btn-outline" onClick={props.onGoAsk}>
-              Ask AI to make one
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <StudyItemChooser sets={props.sets} notes={notes} quizzes={quizzes} value={choice} onChange={setChoice} />
-          <ModeTiles kind="study" onOpen={open} stateOf={(mode) => ({ shortfall: cards === null ? 'Loading cards…' : modeShortfall(mode, cards), stat: statOf(mode) })} />
-        </>
-      )}
+      {empty && <p className="meta study-sample-note">Nothing of your own to study yet, so these open with sample biology cards.</p>}
+      <StudyItemChooser sets={props.sets} notes={notes} quizzes={quizzes} sample={sample} value={choice} onChange={setChoice} />
+      <ModeTiles kind="study" onOpen={open} stateOf={(mode) => ({ shortfall: cards === null ? 'Loading cards…' : modeShortfall(mode, cards), stat: statOf(mode) })} />
+      {empty && <MakeYourOwn onGoHome={props.onGoHome} onGoAsk={props.onGoAsk} />}
 
       <div className="study-link-row">
         <button type="button" className="btn btn-link" onClick={props.onGoGames}>

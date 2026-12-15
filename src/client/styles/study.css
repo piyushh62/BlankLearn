@@ -41,10 +41,13 @@
   margin: 0; font-size: 15px; font-weight: 600; }
 .study-due-text .meta { display: block; margin-top: 2px; font-weight: 400; }
 .study-chooser { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 20px; }
+.study-locked { margin: -8px 0 20px; }
 .study-chooser-select { max-width: 100%; }
 .study-link-row { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 24px; }
 .study-link-row .btn-link { padding-inline: 0; }
-.study-empty-start { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.study-sample-note { margin: 0 0 12px; }
+.study-empty-start { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+.study-empty-start .study-strip-title { flex: 1 0 100%; }
 
 /* ── Home: Continue card and the ways-to-study strip ───────────────── */
 
