@@ -14,8 +14,24 @@ permissions:
   contents: read
 
 jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.shard }}/2
+
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +40,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
       # The ENG-1 benchmark is separate from the default suite and reads only
       # committed fixtures; it adds a few hundred milliseconds, not seconds.
       - run: npm run quality
@@ -39,18 +54,41 @@ jobs:
       - run: npm run build:cloudflare
 
   ai-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-chromium-shell
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium headless shell
+        run: |
+          npx playwright install --only-shell --no-progress chromium
+          if node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch(); await browser.close();"; then
+            echo 'Chromium launch check passed; system dependencies are already present.'
+          else
+            echo 'Chromium launch check failed; installing system dependencies.'
+            npx playwright install-deps chromium
+          fi
       # Every browser spec in tests/e2e/browser: the mock-AI flows plus
       # folders, notes, quizzes and the 390px sideways-scroll check.
       # The app, its API and the local mock AI server are started by
       # playwright.config.ts. No provider key is read or required.
-      - run: npm run test:e2e:ai
+      - run: npm run test:e2e:ai -- --shard=${{ matrix.shard }}/7
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-traces-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
