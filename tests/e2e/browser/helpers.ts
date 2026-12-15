@@ -112,6 +112,24 @@ export async function noteSource(page: Page): Promise<Locator> {
   return page.getByLabel('Note body');
 }
 
+/** Count window keydown registrations from the next document onward. */
+export async function watchWindowKeydown(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const counted = window as unknown as { __keydownListeners?: number };
+    counted.__keydownListeners = 0;
+    const add = window.addEventListener;
+    window.addEventListener = function (this: Window, type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) {
+      if (type === 'keydown') counted.__keydownListeners = (counted.__keydownListeners ?? 0) + 1;
+      return add.call(this, type, listener, options);
+    } as typeof window.addEventListener;
+  });
+}
+
+/** Wait until the app has registered a window keydown listener before sending global keys. */
+export async function waitForWindowKeydown(page: Page): Promise<void> {
+  await page.waitForFunction(() => (((window as unknown as { __keydownListeners?: number }).__keydownListeners ?? 0) as number) > 0);
+}
+
 /** Open a Study or Games menu by its accessible name and pick a mode. */
 export async function pickMode(page: Page, menu: string, mode: string): Promise<void> {
   await page.getByRole('button', { name: menu, exact: true }).click();

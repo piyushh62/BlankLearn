@@ -149,6 +149,8 @@ type ChooserProps = {
   sets: readonly RecentQuiz[];
   notes: readonly Note[];
   quizzes: readonly Quiz[];
+  /** The built-in sample, while it is not in the library yet. */
+  sample?: RecentQuiz | null;
   value: StudyItemChoice | null;
   onChange: (choice: StudyItemChoice) => void;
   id?: string;
@@ -156,7 +158,7 @@ type ChooserProps = {
 };
 
 /** Which set, note or quiz to study, as one labelled list. */
-export function StudyItemChooser({ sets, notes, quizzes, value, onChange, id = 'study-item', label = 'Studying' }: ChooserProps) {
+export function StudyItemChooser({ sets, notes, quizzes, sample, value, onChange, id = 'study-item', label = 'Studying' }: ChooserProps) {
   return (
     <div className="study-chooser">
       <label className="meta" htmlFor={id}>
@@ -196,6 +198,11 @@ export function StudyItemChooser({ sets, notes, quizzes, value, onChange, id = '
                 {quiz.title}
               </option>
             ))}
+          </optgroup>
+        )}
+        {sample && (
+          <optgroup label="Sample">
+            <option value={`set:${sample.id}`}>{sample.title}</option>
           </optgroup>
         )}
       </select>

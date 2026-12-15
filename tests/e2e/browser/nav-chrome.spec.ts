@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectNoHorizontalScroll } from './helpers';
+import { expectNoHorizontalScroll, waitForWindowKeydown, watchWindowKeydown } from './helpers';
 import { BIG_SET_ID, DECK_ID, NOTE_ID, QUIZ_ID, seedGamesLibrary, stubAudio } from './games-helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
@@ -56,8 +56,10 @@ test('theme toggle, collapse and expand the rail, and the focus timer', async ({
 });
 
 test('command palette: Go-to entries, Play entries and the typed set mode', async ({ page }) => {
+  await watchWindowKeydown(page);
   await seedGamesLibrary(page);
   await page.goto('/#/');
+  await waitForWindowKeydown(page);
   await page.keyboard.press('Control+K');
   const box = page.getByRole('combobox', { name: 'Go to a screen, set or action' });
   await expect(box).toBeVisible();
@@ -84,8 +86,10 @@ test('command palette: Go-to entries, Play entries and the typed set mode', asyn
 });
 
 test('command palette: "Study with" entries open study modes', async ({ page }) => {
+  await watchWindowKeydown(page);
   await seedGamesLibrary(page);
   await page.goto('/#/');
+  await waitForWindowKeydown(page);
   await page.keyboard.press('Control+K');
   const box = page.getByRole('combobox', { name: 'Go to a screen, set or action' });
   await box.fill('Botany cards · flashcards');

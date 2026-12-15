@@ -384,7 +384,6 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
                 onGoReview={openReview}
                 onGoGames={() => goTo('games')}
-                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
                 onGoAsk={() => goTo('ask')}
                 onGoHome={() => goTo('home')}
               />
@@ -399,7 +398,6 @@ const showHome = view === 'home' || (view === 'set' && !hasExercise && !isGenera
                 onOpenNoteMode={(note, next) => void openNoteInMode(note, next)}
                 onOpenQuizMode={(quiz, next) => void openQuizInMode(quiz, next)}
                 onGoStudy={() => goTo('study')}
-                onTrySample={() => void startQuiz(SAMPLE_MARKDOWN, DEFAULT_DIFFICULTY)}
                 onGoHome={() => goTo('home')}
                 onGoAsk={() => goTo('ask')}
               />

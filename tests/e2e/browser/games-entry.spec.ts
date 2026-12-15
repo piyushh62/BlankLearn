@@ -81,18 +81,36 @@ test('Study hub: choosing a note makes its set on the first mode tap', async ({ 
   await expect(page.locator('button.flash-card')).toBeVisible();
 });
 
-test('empty library: Games and Study explain themselves and the sample starts a set', async ({ page }) => {
+test('empty library: every game opens and starts with the sample cards', async ({ page }) => {
+  test.setTimeout(120_000);
   await stubAudio(page);
+  const games = ['Match', 'Memory', 'Bond Lab', 'Arcade', 'Blocks', 'True or false', 'Crossword', 'Helix', 'Assemble'];
   await page.goto('/#/games');
-  await expect(page.getByText(/Nothing to play yet/)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Match: Add a set, note or quiz first/ })).toBeDisabled();
-  await page.getByRole('button', { name: 'Try the sample' }).click();
-  await expect(page).toHaveURL(/#\/set\/[a-z0-9]+/);
-  await expect(page.locator('h2.page-title')).toContainText(/Cellular respiration/);
+  await expect(page.getByText(/every game opens with sample biology cards/)).toBeVisible();
+  for (const game of games) await expect(gameCard(page, game)).toBeEnabled();
+  for (const game of games) {
+    await page.goto('/#/games');
+    await gameCard(page, game).click();
+    await expect(page).toHaveURL(/#\/set\/sample000\/[a-z]+$/);
+    const start = page.getByRole('main').getByRole('button', { name: /^(Start|Play|Build|Begin)/ }).first();
+    await expect(start, `${game} can start`).toBeEnabled();
+    await start.click();
+    await expect(start, `${game} started`).toHaveCount(0);
+  }
+  // The sample is one ordinary set now, not a copy per game.
+  await page.goto('/#/games');
+  await expect(page.locator('#games-item option')).toHaveCount(1);
+});
 
-  await page.goto('/#/study');
-  await expect(page.getByRole('heading', { name: 'Study', exact: true })).toBeVisible();
-  await expect(page.locator('#study-item')).toBeVisible();
+test('a set too small for a game points to the sample cards', async ({ page }) => {
+  await seedGamesLibrary(page);
+  await page.goto('/#/games');
+  await expect(page.getByRole('button', { name: 'Play with sample cards' })).toHaveCount(0);
+  await page.locator('#games-item').selectOption(`set:${TINY_SET_ID}`);
+  await page.getByRole('button', { name: 'Play with sample cards' }).click();
+  await expect(page.locator('#games-item')).toHaveValue('set:sample000');
+  await gameCard(page, 'Arcade').click();
+  await expect(page).toHaveURL(/#\/set\/sample000\/arcade$/);
 });
 
 test('the Games menu on Home opens a game for the most recent item', async ({ page }) => {

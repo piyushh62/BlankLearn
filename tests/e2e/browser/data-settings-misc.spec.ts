@@ -8,7 +8,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { connectMock } from './helpers';
+import { connectMock, waitForWindowKeydown, watchWindowKeydown } from './helpers';
 
 test.use({ launchOptions: { args: ['--mute-audio'] } });
 
@@ -287,8 +287,10 @@ test('settings AI memory: an entry added in Settings can be edited and deleted t
 });
 
 test('misc: the focus timer counts down and stops; the command palette jumps; the theme toggle flips', async ({ page }) => {
+  await watchWindowKeydown(page);
   await silence(page);
   await page.goto('/');
+  await waitForWindowKeydown(page);
   await page.setViewportSize({ width: 1400, height: 900 });
 
   // Theme toggle in the sidebar/window chrome.
