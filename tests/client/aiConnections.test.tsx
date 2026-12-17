@@ -97,11 +97,35 @@ describe('Changing the AI server address', () => {
     editServer(newUrl);
     editServer(oldUrl);
     await act(async () => finish());
-    expect(view.read().connections[0]?.test).toBeNull();
-    expect(screen.queryByText(/Connected:/)).toBeNull();
+    // The saved result for this address is back; the abandoned test did not replace it.
+    expect(view.read().connections[0]?.test).toEqual(initial().connections[0]?.test);
     vi.mocked(streamChat).mockImplementationOnce(async function* () { yield 'OK'; });
     fireEvent.click(screen.getByRole('button', { name: 'Test' }));
-    await waitFor(() => expect(view.read().connections[0]?.test?.state).toBe('ok'));
+    await waitFor(() => expect(view.read().connections[0]?.test?.at).not.toBe(100));
+  });
+
+  it('restores models, picks, test and active model after a typo is deleted', () => {
+    const view = mount();
+    editServer(`${oldUrl}x`);
+    expect(view.read().connections[0]?.picked).toEqual(['llama3.2']);
+    editServer(oldUrl);
+    expect(view.read()).toEqual(initial());
+    expect(screen.getByText(/Connected: old-model replied/)).toBeTruthy();
+  });
+
+  it('keeps each address separately when switching back and forth', async () => {
+    const view = mount();
+    editServer(newUrl);
+    vi.mocked(listModels).mockResolvedValueOnce([{ id: 'new-model' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Load list' }));
+    expect(await screen.findByText('new-model')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'new-model' }));
+    const onNew = view.read();
+    editServer(oldUrl);
+    expect(view.read()).toEqual(initial());
+    editServer(newUrl);
+    expect(view.read().connections[0]).toEqual(onNew.connections[0]);
+    expect(view.read().active).toEqual({ connectionId: 'custom', model: 'llama3.2' });
   });
 
   it('does not clear data for an unchanged address or disturb another active connection', () => {

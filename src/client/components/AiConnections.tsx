@@ -221,6 +221,8 @@ function CloudflareAddress({ connection, onChange }: { connection: AiConnection;
 }
 
 type Status = { state: 'idle' | 'busy' | 'ok' | 'bad'; text?: string };
+/** What a connection learned from one address, and its active model if it was in use. */
+type EndpointState = Pick<AiConnection, 'picked' | 'defaultModel' | 'models' | 'fetchedAt' | 'test'> & { activeModel?: string };
 
 /**
  * Every model the provider listed, plus any typed in by name, as one
@@ -345,28 +347,28 @@ function ConnectionCard({ ai, connection, onChange }: { ai: AiSettings; connecti
   const change = (fn: (c: AiConnection) => AiConnection) => onChange(updateConnection(aiRef.current, connection.id, fn));
   const isActive = ai.active?.connectionId === connection.id;
   const probe = useRef<AbortController | null>(null);
+  // Each address typed while this card is open keeps its own models, picks and
+  // test, so a typo, or changing away and back, restores them instead of losing them.
+  const visited = useRef(new Map<string, EndpointState>());
 
   const editAddress = (baseUrl: string) => {
     const current = aiRef.current;
-    if (baseUrl === connection.baseUrl) return;
+    const now = current.connections.find((c) => c.id === connection.id) ?? connection;
+    if (baseUrl === now.baseUrl) return;
     // Model discovery, picks and test results describe the old endpoint.
     // Cancel its probe so even a late response cannot repopulate those fields.
     const previousProbe = probe.current;
     probe.current = null;
     previousProbe?.abort();
     setStatus({ state: 'idle' });
-    const next = updateConnection(current, connection.id, (c) => ({
-      ...c,
-      baseUrl,
-      picked: [info.defaultModel, ...(info.alsoOffer ?? [])],
-      defaultModel: info.defaultModel,
-      models: [],
-      fetchedAt: null,
-      test: null
-    }));
+    const active = current.active?.connectionId === connection.id;
+    const { picked, defaultModel, models, fetchedAt, test } = now;
+    visited.current.set(now.baseUrl, { picked, defaultModel, models, fetchedAt, test, activeModel: active ? current.active?.model : undefined });
+    const fresh: EndpointState = { picked: [info.defaultModel, ...(info.alsoOffer ?? [])], defaultModel: info.defaultModel, models: [], fetchedAt: null, test: null };
+    const { activeModel, ...endpoint } = visited.current.get(baseUrl) ?? fresh;
     onChange({
-      ...next,
-      active: current.active?.connectionId === connection.id ? { connectionId: connection.id, model: info.defaultModel } : current.active
+      ...updateConnection(current, connection.id, (c) => ({ ...c, baseUrl, ...endpoint })),
+      active: active ? { connectionId: connection.id, model: activeModel ?? endpoint.defaultModel } : current.active
     });
   };
 
