@@ -34,6 +34,33 @@ describe('note marks', () => {
     expect(sourceOffset(body, 'rendered maths', 2)).toBe(-1);
   });
 
+  it('maps a repeated line to the occurrence that was clicked (#364)', () => {
+    const body = 'First paragraph.\n\nRepeated line.\n\nRepeated line.';
+    expect(sourceOffset(body, 'Repeated line.', 3, 1)).toBe(body.lastIndexOf('Repeated line.') + 3);
+    expect(sourceOffset(body, 'Repeated line.', 3, 0)).toBe(body.indexOf('Repeated line.') + 3);
+  });
+
+  it('orders repeated nested list items in source order (#364)', () => {
+    const nested = '- Repeated line.\n  - Repeated line.';
+    expect(sourceOffset(nested, 'Repeated line.', 3, 0, 'li')).toBe(nested.indexOf('Repeated line.') + 3);
+    expect(sourceOffset(nested, 'Repeated line.', 3, 1, 'li')).toBe(nested.lastIndexOf('Repeated line.') + 3);
+  });
+
+  it('keeps repeated text in different block kinds apart (#364)', () => {
+    const listed = '- Repeated line.\n\nRepeated line.';
+    expect(sourceOffset(listed, 'Repeated line.', 3, 0, 'li')).toBe(listed.indexOf('Repeated line.') + 3);
+    expect(sourceOffset(listed, 'Repeated line.', 3, 0, 'p')).toBe(listed.lastIndexOf('Repeated line.') + 3);
+    const headed = '# Repeated line.\n\nRepeated line.';
+    expect(sourceOffset(headed, 'Repeated line.', 3, 0, 'h1')).toBe(headed.indexOf('Repeated line.') + 3);
+    expect(sourceOffset(headed, 'Repeated line.', 3, 0, 'p')).toBe(headed.lastIndexOf('Repeated line.') + 3);
+  });
+
+  it('maps formatted words through their Markdown marks', () => {
+    const body = '- **Mitochondria**: makes ATP\n\nRepeated **bold** line.\n\nRepeated **bold** line.';
+    expect(sourceOffset(body, 'Mitochondria: makes ATP', 3)).toBe(body.indexOf('Mitochondria') + 3);
+    expect(sourceOffset(body, 'Repeated bold line.', 2, 1)).toBe(body.lastIndexOf('Repeated') + 2);
+  });
+
   it('stays quick on a hostile line', () => {
     const start = performance.now();
     for (const line of ['*'.repeat(20_000), '**a'.repeat(7_000), '[a]('.repeat(5_000), '$a'.repeat(10_000), '`'.repeat(20_000), '_a '.repeat(7_000)]) markRuns(line);

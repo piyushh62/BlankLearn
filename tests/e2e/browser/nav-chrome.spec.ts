@@ -55,6 +55,27 @@ test('theme toggle, collapse and expand the rail, and the focus timer', async ({
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 });
 
+test('Tab keeps focus and the typed name in the sidebar New folder dialog', async ({ page }) => {
+  await page.goto('/#/');
+  const trigger = page.getByRole('button', { name: 'New', exact: true });
+  await trigger.click();
+  await page.getByRole('menuitem', { name: /Folder/ }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'New folder' });
+  const name = dialog.getByRole('textbox', { name: 'Folder name' });
+  await expect(name).toBeFocused();
+  await name.fill('Cell biology');
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Create' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('Cell biology');
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
 test('command palette: Go-to entries, Play entries and the typed set mode', async ({ page }) => {
   await watchWindowKeydown(page);
   await seedGamesLibrary(page);
@@ -205,6 +226,28 @@ test.describe('phone chrome', () => {
     await expect(sheet).toBeVisible();
     await sheet.getByRole('button', { name: 'Presentations', exact: true }).click();
     await expect(page).toHaveURL(/#\/presentations$/);
+  });
+
+  test('primary actions stay tappable above the bottom bar', async ({ page }) => {
+    const centerHits = async (button: ReturnType<typeof page.getByRole>) =>
+      button.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return hit === el || Boolean(hit && el.contains(hit));
+      });
+
+    await page.goto('/#/');
+    const start = page.getByRole('button', { name: 'Start sample' });
+    await expect(start).toBeVisible();
+    expect(await centerHits(start)).toBe(true);
+    await start.click();
+    await expect(page).toHaveURL(/#\/set\/sample000$/);
+
+    await page.getByRole('button', { name: /Assemble/ }).click();
+    await page.getByRole('button', { name: 'Start round' }).click();
+    const check = page.getByRole('button', { name: 'Check assembly' });
+    await expect(check).toBeVisible();
+    expect(await centerHits(check)).toBe(true);
   });
 
   test('Memory is playable by tap at phone width', async ({ page }) => {

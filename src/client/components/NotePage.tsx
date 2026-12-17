@@ -33,6 +33,78 @@ const ShareLinkDialog = lazy(() => import('./ShareLink'));
 
 /** Paste guard for the body box; a saved longer note can still be edited down. */
 const MAX_NOTE_BODY_CHARS = 1_000_000;
+const EDIT_BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,li,td,th,blockquote';
+const NESTED_BLOCK_SELECTOR = `${EDIT_BLOCK_SELECTOR},ul,ol,pre,figure`;
+
+const editBlockKind = (block: HTMLElement): string => {
+  if (block.closest('li')) return 'li';
+  if (block.closest('blockquote')) return 'blockquote';
+  return block.tagName.toLowerCase();
+};
+
+const isNestedBlock = (node: Node | null): boolean => node instanceof Element && node.matches(NESTED_BLOCK_SELECTOR);
+
+/** Text belonging to this rendered block itself, without nested lists or child blocks. */
+const directBlockText = (block: HTMLElement): string => {
+  let text = '';
+  const walk = (node: Node) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const part = child.textContent ?? '';
+        // Only indentation next to a nested block is structural; a line break
+        // inside the block's own words must keep them apart from one-line text.
+        const structural = /^\s*$/.test(part) && /[\n\r\t]/.test(part) &&
+          (isNestedBlock(child.previousSibling) || isNestedBlock(child.nextSibling));
+        if (!structural) text += part;
+      } else if (child instanceof Element && !child.matches(NESTED_BLOCK_SELECTOR)) {
+        walk(child);
+      }
+    }
+  };
+  walk(block);
+  return text;
+};
+
+const renderedOffsetInSource = (source: string, rendered: string, at: number): number => {
+  if (source === rendered) return at;
+  // A Markdown soft break can consume indentation from the next list line.
+  if (source.replace(/\s+/g, ' ') !== rendered.replace(/\s+/g, ' ')) return -1;
+  let renderedAt = 0;
+  let sourceAt = 0;
+  while (renderedAt < at) {
+    if (/\s/.test(rendered[renderedAt])) {
+      const sourceStart = sourceAt;
+      const renderedStart = renderedAt;
+      while (/\s/.test(rendered[renderedAt] ?? '')) renderedAt += 1;
+      while (/\s/.test(source[sourceAt] ?? '')) sourceAt += 1;
+      if (at < renderedAt) return Math.min(sourceAt, sourceStart + at - renderedStart);
+    } else {
+      renderedAt += 1;
+      sourceAt += 1;
+    }
+  }
+  return sourceAt;
+};
+
+const positionedSourceOffset = (body: string, anchor: Node, at: number): number => {
+  const span = anchor.parentElement;
+  let start = Number(span?.dataset.sourceStart);
+  let end = Number(span?.dataset.sourceEnd);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > body.length) return -1;
+  if (span?.parentElement?.tagName === 'CODE') {
+    // The parser includes the delimiters in the source span for inline code.
+    const fence = /^`+/.exec(body.slice(start, end))?.[0].length ?? 0;
+    start += fence;
+    end -= fence;
+    const inner = body.slice(start, end);
+    if (inner.startsWith(' ') && inner.endsWith(' ') && inner.trim()) {
+      start += 1;
+      end -= 1;
+    }
+  }
+  const offset = renderedOffsetInSource(body.slice(start, end), anchor.textContent ?? '', at);
+  return offset < 0 ? -1 : start + offset;
+};
 
 export type NotePageProps = {
   noteId: string;
@@ -286,8 +358,31 @@ export default function NotePage(props: NotePageProps) {
     if ((event.target as Element).closest('a, button, input, select, summary, figure, pre, .katex')) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed) return;
-    const words = selection?.anchorNode?.nodeType === Node.TEXT_NODE && readRef.current?.contains(selection.anchorNode) ? selection.anchorNode.textContent : null;
-    const at = words ? sourceOffset(body, words, selection!.anchorOffset) : -1;
+    const read = readRef.current;
+    const anchor = selection?.anchorNode;
+    const isText = anchor?.nodeType === Node.TEXT_NODE && read?.contains(anchor);
+    let at = -1;
+    if (isText && anchor && read) {
+      at = positionedSourceOffset(body, anchor, selection!.anchorOffset);
+      if (at < 0) {
+        // Fall back to block matching when the renderer transformed the source text.
+        const block = anchor.parentElement?.closest<HTMLElement>(EDIT_BLOCK_SELECTOR);
+        let occurrence = 0;
+        if (block && read.contains(block)) {
+          const range = document.createRange();
+          range.setStart(block, 0);
+          range.setEnd(anchor, selection!.anchorOffset);
+          const text = directBlockText(block);
+          const kind = editBlockKind(block);
+          const matching = [...read.querySelectorAll<HTMLElement>(EDIT_BLOCK_SELECTOR)].filter(
+            (el) => el.tagName === block.tagName && editBlockKind(el) === kind && directBlockText(el) === text
+          );
+          occurrence = Math.max(0, matching.indexOf(block));
+          at = sourceOffset(body, text, range.toString().length, occurrence, kind);
+        }
+        if (at < 0) at = sourceOffset(body, anchor.textContent ?? '', selection!.anchorOffset, occurrence);
+      }
+    }
     const top = event.clientY;
     setView('write');
     afterFrame(() => {
@@ -517,7 +612,7 @@ export default function NotePage(props: NotePageProps) {
         />
       ) : body.trim() ? (
         <div className="note-read" ref={readRef} onClick={editHere}>
-          <Markdown text={body} images />
+          <Markdown text={body} images sourcePositions />
         </div>
       ) : (
         <p className="meta note-read-empty">Nothing written yet.</p>

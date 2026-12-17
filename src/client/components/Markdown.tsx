@@ -10,6 +10,40 @@ import Fence from './Fence';
 import { LocalMarkdownImage } from './MediaImage';
 import { MarkdownSourceContext } from './visuals/context';
 
+type PositionedNode = {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  position?: {
+    start?: { offset?: number };
+    end?: { offset?: number };
+  };
+  properties?: Record<string, unknown>;
+  children?: PositionedNode[];
+};
+
+/** Attach source positions to the text the learner can click in a note. */
+const markdownSourcePositions = () => (tree: PositionedNode) => {
+  const walk = (node: PositionedNode) => {
+    if (!node.children || node.tagName === 'pre') return;
+    node.children = node.children.map((child) => {
+      const start = child.position?.start?.offset;
+      const end = child.position?.end?.offset;
+      if (child.type === 'text' && child.value?.trim() && start !== undefined && end !== undefined) {
+        return {
+          type: 'element',
+          tagName: 'span',
+          properties: { 'data-source-start': start, 'data-source-end': end },
+          children: [child]
+        };
+      }
+      walk(child);
+      return child;
+    });
+  };
+  walk(tree);
+};
+
 const components = {
   // Links into the app become buttons that open that screen here; anything else opens in a new tab.
   a: ({ children, href }: { children?: ReactNode; href?: string }) => {
@@ -55,14 +89,14 @@ const withImages = {
  * links and visuals. `live` marks a reply that is still streaming in; `images`
  * loads pictures, for the learner's own notes.
  */
-export default function Markdown({ text, live = false, images = false }: { text: string; live?: boolean; images?: boolean }) {
+export default function Markdown({ text, live = false, images = false, sourcePositions = false }: { text: string; live?: boolean; images?: boolean; sourcePositions?: boolean }) {
   const source = useMemo(() => ({ text: aiMarkdown(text), live }), [text, live]);
   return (
     <MarkdownSourceContext.Provider value={source}>
       <div className="chat-md">
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkMath]}
-          rehypePlugins={[rehypeKatex]}
+          rehypePlugins={sourcePositions && source.text === text ? [rehypeKatex, markdownSourcePositions] : [rehypeKatex]}
           components={images ? withImages : components}
           urlTransform={(url) => (url.startsWith('media:') ? url : defaultUrlTransform(url))}
         >

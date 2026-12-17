@@ -53,13 +53,54 @@ export function fencedLines(lines: readonly string[]): boolean[] {
 /**
  * Where in the note the learner clicked, from the rendered words around the
  * click. Rendered text has no marks, so it is looked up in the source; -1 when
- * it is not there as written (maths, a diagram).
+ * it is not there as written (maths, a diagram). When the same line appears
+ * more than once, the occurrence the click is in is the one mapped (#364).
  */
-export function sourceOffset(body: string, rendered: string, at: number): number {
-  const line = rendered.slice(0, at).lastIndexOf('\n') + 1;
-  const end = rendered.indexOf('\n', at);
-  const words = rendered.slice(line, end === -1 ? undefined : end);
-  if (!words.trim()) return -1;
-  const found = body.indexOf(words);
-  return found === -1 ? -1 : found + (at - line);
+function plainSourceMap(line: string): { plain: string; caret: number[] } {
+  let plain = '';
+  let source = 0;
+  let end = 0;
+  const caret: number[] = [];
+  for (const run of markRuns(line)) {
+    if (run.kind === 'mark') {
+      source += run.text.length;
+      continue;
+    }
+    for (let i = 0; i < run.text.length; i += 1) caret[plain.length + i] = source + i;
+    plain += run.text;
+    end = source + run.text.length;
+    source += run.text.length;
+  }
+  caret[plain.length] = end;
+  return { plain, caret };
+}
+
+function sourceBlockTag(line: string): string | null {
+  const heading = /^\s{0,3}(#{1,6})(?=\s|$)/.exec(line);
+  if (heading) return `h${heading[1]?.length}`;
+  if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) return 'li';
+  if (/^\s*(?:>\s?)+/.test(line)) return 'blockquote';
+  if (line.trimStart().startsWith('|')) return null;
+  return 'p';
+}
+
+export function sourceOffset(body: string, rendered: string, at: number, occurrence = 0, blockTag?: string): number {
+  if (!rendered.trim()) return -1;
+  let lineStart = 0;
+  let seen = 0;
+  for (const line of body.split('\n')) {
+    const { plain, caret } = plainSourceMap(line);
+    if ((!blockTag || sourceBlockTag(line) === blockTag) && plain === rendered) {
+      if (seen === occurrence) {
+        const point = Math.max(0, Math.min(at, plain.length));
+        return lineStart + (caret[point] ?? line.length);
+      }
+      seen += 1;
+    }
+    lineStart += line.length + 1;
+  }
+  const step = Math.max(1, rendered.length);
+  let found = body.indexOf(rendered);
+  for (let n = 0; n < occurrence && found !== -1; n += 1) found = body.indexOf(rendered, found + step);
+  return found === -1 ? -1 : found + at;
 }

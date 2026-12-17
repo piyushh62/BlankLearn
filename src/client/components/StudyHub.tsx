@@ -113,8 +113,10 @@ export default function StudyHub(props: Props) {
   const statOf = (mode: StudyModeId): string | null => {
     if (mode !== 'flashcards' || choice.kind !== 'set') return null;
     const progress = loadProgress(choice.id);
-    const known = Object.values(progress.mastery).filter((level) => level === 3).length;
-    return progress.cardCount ? `${known} of ${progress.cardCount} known` : null;
+    // Same count as the set page: a current card the learner marked known (#358).
+    if (!cards?.length) return null;
+    const known = progress.known.filter((id) => cards.some((card) => card.id === id)).length;
+    return `${known} of ${cards.length} known`;
   };
   const empty = !props.sets.length && !notes.length && !quizzes.length;
   return (

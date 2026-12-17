@@ -50,14 +50,33 @@ describe('Memory settings', () => {
     expect(loadMemoryState().user).toContain('Goal: 20 cards a day');
   });
 
-  it('clears memory with a confirm, then Undo brings it back', () => {
+  it('clears memory with a confirm, then Undo brings it back', async () => {
     renderSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Clear memory…' }));
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Clear memory' }));
     expect(loadMemoryState()).toMatchObject({ memory: [], user: [] });
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Undo' })));
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(loadMemoryState().user).toEqual(['Call me Sam', 'Exam on 12 June']);
     expect(screen.getByText('Undone.')).toBeTruthy();
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Clear memory…' })));
+  });
+
+  it('cancels the clear with Escape, keeps focus in it, and returns focus to its button (#377)', async () => {
+    renderSettings();
+    const clear = screen.getByRole('button', { name: 'Clear memory…' });
+    fireEvent.click(clear);
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByRole('button', { name: 'Clear memory' })).toBe(document.activeElement);
+    // Tab wraps inside the dialog instead of leaving it.
+    const buttons = within(dialog).getAllByRole('button');
+    buttons[buttons.length - 1]!.focus();
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(buttons[0]);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(loadMemoryState().user).toEqual(['Call me Sam', 'Exam on 12 June']);
+    await vi.waitFor(() => expect(document.activeElement).toBe(clear));
   });
 
   it('turns the switches off through the AI settings', () => {
