@@ -112,8 +112,9 @@ export default function Assemble({
   const benchRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<{ uid?: string; index?: number } | null>(null);
-  const dragRef = useRef<{ uid: string; startX: number; startY: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{ uid: string; startX: number; startY: number; moved: boolean; from: 'bench' | 'rail' } | null>(null);
   const suppressClick = useRef(false);
+  const suppressClickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const nowRef = useRef(now);
   nowRef.current = now;
   const clockNow = (): number => nowRef.current();
@@ -140,6 +141,28 @@ export default function Assemble({
     feedbackTimer.current = undefined;
   };
   useEffect(() => clearFeedbackTimer, []);
+
+  const clearClickSuppression = (): void => {
+    suppressClick.current = false;
+    if (suppressClickTimer.current !== undefined) clearTimeout(suppressClickTimer.current);
+    suppressClickTimer.current = undefined;
+  };
+  useEffect(() => clearClickSuppression, []);
+
+  /** The drag's own click comes directly after pointer-up; absent that, do not suppress the learner's next click. */
+  const releaseClickSuppression = (): void => {
+    if (suppressClickTimer.current !== undefined) clearTimeout(suppressClickTimer.current);
+    suppressClickTimer.current = setTimeout(() => {
+      suppressClick.current = false;
+      suppressClickTimer.current = undefined;
+    }, 0);
+  };
+
+  const consumeSuppressedClick = (): boolean => {
+    if (!suppressClick.current) return false;
+    clearClickSuppression();
+    return true;
+  };
 
   /* The tab going hidden pauses the clock (banked time stays banked). */
   useEffect(() => {
@@ -241,7 +264,7 @@ export default function Assemble({
     cardClockStart.current = 0;
     pendingFocus.current = null;
     dragRef.current = null;
-    suppressClick.current = false;
+    clearClickSuppression();
     setDeck(dealt);
     setIndex(0);
     setPlaced([]);
@@ -260,6 +283,7 @@ export default function Assemble({
 
   const exit = (): void => {
     clearFeedbackTimer();
+    clearClickSuppression();
     dragRef.current = null;
     setDrag(null);
     setFinal(null);
@@ -366,14 +390,17 @@ export default function Assemble({
     if (!pending || phase !== 'playing') return;
     if (locked) return;
     pendingFocus.current = null;
-    const buttons = Array.from(benchRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []);
+    const benchButtons = Array.from(benchRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []);
+    const railButtons = Array.from(railRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []);
     let target: HTMLButtonElement | undefined;
-    if (pending.uid) target = buttons.find((button) => button.dataset.uid === pending.uid);
-    if (!target && buttons.length > 0) {
-      const at = Math.min(pending.index ?? 0, buttons.length - 1);
-      target = buttons[Math.max(0, at)];
+    // A uid can now be in either area: returned pieces are on the bench, while
+    // a drag-reordered piece stays on the rail and must keep focus there.
+    if (pending.uid) target = benchButtons.find((button) => button.dataset.uid === pending.uid) ?? railButtons.find((button) => button.dataset.uid === pending.uid);
+    if (!target && benchButtons.length > 0) {
+      const at = Math.min(pending.index ?? 0, benchButtons.length - 1);
+      target = benchButtons[Math.max(0, at)];
     }
-    if (!target) target = railRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])') ?? undefined;
+    if (!target) target = railButtons[0];
     target?.focus();
   }, [placed, index, locked, phase]);
 
@@ -398,12 +425,15 @@ export default function Assemble({
     else if (inRail) moveFocus(event, railRef.current);
   };
 
-  /* Dragging a bench piece to the rail (pointer events, so touch works).
-   * A press that barely moves is a tap and places through the click. */
-  const onTilePointerDown = (event: ReactPointerEvent<HTMLButtonElement>, uid: string): void => {
+  /* Dragging a bench piece to the rail, or a placed piece to another slot or
+   * back to the bench (pointer events, so touch works). A press that barely
+   * moves is a tap and goes through the click. */
+  const onTilePointerDown = (event: ReactPointerEvent<HTMLButtonElement>, uid: string, from: 'bench' | 'rail' = 'bench'): void => {
+    clearClickSuppression();
     if (phase !== 'playing' || locked || !current) return;
-    if (placed.includes(uid) || placed.length >= current.answer.length) return;
-    dragRef.current = { uid, startX: event.clientX, startY: event.clientY, moved: false };
+    if (from === 'bench' && (placed.includes(uid) || placed.length >= current.answer.length)) return;
+    if (from === 'rail' && !placed.includes(uid)) return;
+    dragRef.current = { uid, startX: event.clientX, startY: event.clientY, moved: false, from };
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -421,28 +451,55 @@ export default function Assemble({
     }
   };
 
+  const overElement = (element: HTMLElement | null, event: { clientX: number; clientY: number }): boolean => {
+    const rect = element?.getBoundingClientRect();
+    return Boolean(rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
+  };
+
+  /** The placed slot under the pointer, for dropping a dragged piece there. */
+  const placedSlotAt = (event: { clientX: number; clientY: number }): number | null => {
+    const hit = document.elementFromPoint?.(event.clientX, event.clientY)?.closest?.('[data-slot]');
+    const slot = hit ? Number(hit.getAttribute('data-slot')) : NaN;
+    return Number.isInteger(slot) ? slot : null;
+  };
+
+  const reorderPlaced = (uid: string, to: number): void => {
+    const from = placed.indexOf(uid);
+    if (from < 0 || from === to) return;
+    const next = [...placed];
+    next.splice(from, 1);
+    next.splice(to, 0, uid);
+    pendingFocus.current = { uid };
+    setPlaced(next);
+  };
+
   const onTilePointerUp = (event: ReactPointerEvent<HTMLButtonElement>, uid: string): void => {
     const dragState = dragRef.current;
     dragRef.current = null;
     setDrag(null);
     if (!dragState || dragState.uid !== uid || !dragState.moved) return;
-    const rect = railRef.current?.getBoundingClientRect();
-    if (rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom) {
-      placeTile(uid);
+    releaseClickSuppression();
+    if (dragState.from === 'rail') {
+      if (overElement(benchRef.current, event)) {
+        removePlacedTile(uid);
+        return;
+      }
+      const slot = placedSlotAt(event);
+      if (slot !== null) reorderPlaced(uid, slot);
+      else if (overElement(railRef.current, event)) reorderPlaced(uid, placed.length - 1);
+      return;
     }
+    if (overElement(railRef.current, event)) placeTile(uid);
   };
 
   const onTilePointerCancel = (): void => {
     dragRef.current = null;
-    suppressClick.current = false;
+    clearClickSuppression();
     setDrag(null);
   };
 
   const onBenchTileClick = (uid: string): void => {
-    if (suppressClick.current) {
-      suppressClick.current = false;
-      return;
-    }
+    if (consumeSuppressedClick()) return;
     placeTile(uid);
   };
 
@@ -609,8 +666,15 @@ export default function Assemble({
             data-uid={tile.uid}
             data-slot={slot}
             disabled={locked}
-            aria-label={`Placed piece ${slot + 1}: ${spokenPiece(tile)}. Activate to return it to the bench.`}
-            onClick={() => removePlacedTile(tile.uid)}
+            aria-label={`Placed piece ${slot + 1}: ${spokenPiece(tile)}. Activate to return it to the bench, or drag to reorder.`}
+            onClick={() => {
+              if (consumeSuppressedClick()) return;
+              removePlacedTile(tile.uid);
+            }}
+            onPointerDown={(event) => onTilePointerDown(event, tile.uid, 'rail')}
+            onPointerMove={(event) => onTilePointerMove(event, tile.uid)}
+            onPointerUp={(event) => onTilePointerUp(event, tile.uid)}
+            onPointerCancel={onTilePointerCancel}
           >
             <span aria-hidden="true">
               <TileFace token={tile} />
