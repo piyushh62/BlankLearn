@@ -272,11 +272,14 @@ export async function playBlocks(page: Page): Promise<void> {
 /** Bond Lab (calm): join matching bench pieces by card id until the heat finishes the round. */
 export async function playBonds(page: Page): Promise<void> {
   const bench = page.locator('.bond-piece');
+  const raiseHeat = page.getByRole('button', { name: /^Raise heat by / });
   for (let guard = 0; guard < 120; guard++) {
     if (await page.getByRole('button', { name: 'Play again' }).isVisible().catch(() => false)) break;
     const ids = await bench.evaluateAll((els) => els.map((el) => el.getAttribute('data-card-id')));
     if (ids.length < 2) {
-      await page.waitForTimeout(200);
+      // Calm mode waits for the learner to raise the heat, even with no loose pieces.
+      if (await raiseHeat.isVisible()) await raiseHeat.click();
+      else await page.waitForTimeout(200);
       continue;
     }
     const firstId = ids[0];
@@ -379,6 +382,8 @@ export async function playAssemble(page: Page): Promise<void> {
     if (await check.isVisible().catch(() => false)) {
       await expect(check).toBeEnabled();
       await check.click();
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      if (await next.isVisible()) await next.click();
       // The finished card stays on screen through its feedback beat; wait for the next card (or the end).
       for (let wait = 0; wait < 30; wait++) {
         if (await page.getByRole('button', { name: 'Play again' }).isVisible().catch(() => false)) break;
