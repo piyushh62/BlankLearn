@@ -344,24 +344,59 @@ function ConnectionCard({ ai, connection, onChange }: { ai: AiSettings; connecti
   aiRef.current = ai;
   const change = (fn: (c: AiConnection) => AiConnection) => onChange(updateConnection(aiRef.current, connection.id, fn));
   const isActive = ai.active?.connectionId === connection.id;
+  const probe = useRef<AbortController | null>(null);
+
+  const editAddress = (baseUrl: string) => {
+    const current = aiRef.current;
+    if (baseUrl === connection.baseUrl) return;
+    // Model discovery, picks and test results describe the old endpoint.
+    // Cancel its probe so even a late response cannot repopulate those fields.
+    const previousProbe = probe.current;
+    probe.current = null;
+    previousProbe?.abort();
+    setStatus({ state: 'idle' });
+    const next = updateConnection(current, connection.id, (c) => ({
+      ...c,
+      baseUrl,
+      picked: [info.defaultModel, ...(info.alsoOffer ?? [])],
+      defaultModel: info.defaultModel,
+      models: [],
+      fetchedAt: null,
+      test: null
+    }));
+    onChange({
+      ...next,
+      active: current.active?.connectionId === connection.id ? { connectionId: connection.id, model: info.defaultModel } : current.active
+    });
+  };
 
   // A provider that accepts the connection but never answers must not leave
   // the button busy forever: these probes time out on their own.
   const timed = (ms: number) => {
     const controller = new AbortController();
+    probe.current = controller;
     const timer = setTimeout(() => controller.abort(), ms);
-    return { signal: controller.signal, stop: () => clearTimeout(timer) };
+    return {
+      signal: controller.signal,
+      isCurrent: () => probe.current === controller,
+      stop: () => {
+        clearTimeout(timer);
+        if (probe.current === controller) probe.current = null;
+      }
+    };
   };
   const isAbort = (err: unknown) => typeof err === 'object' && err !== null && 'name' in err && (err as { name?: unknown }).name === 'AbortError';
 
   const loadModels = async () => {
     setStatus({ state: 'busy', text: 'Loading models…' });
-    const { signal, stop } = timed(30_000);
+    const { signal, isCurrent, stop } = timed(30_000);
     try {
       const models = await listModels(connection.type, getApiKey(connection.id), connection.baseUrl, signal);
+      if (!isCurrent()) return;
       change((c) => ({ ...c, models, fetchedAt: Date.now() }));
       setStatus({ state: 'ok', text: `${models.length} ${models.length === 1 ? 'model' : 'models'} found. Tick the ones you want in the model picker.` });
     } catch (err) {
+      if (!isCurrent()) return;
       setStatus({
         state: 'bad',
         text: isAbort(err) ? 'Loading the model list timed out. Check the address and your connection, then try again.' : err instanceof AiError ? err.message : 'Loading models failed.'
@@ -373,7 +408,7 @@ function ConnectionCard({ ai, connection, onChange }: { ai: AiSettings; connecti
 
   const test = async () => {
     setStatus({ state: 'busy', text: 'Testing…' });
-    const { signal, stop } = timed(90_000);
+    const { signal, isCurrent, stop } = timed(90_000);
     try {
       let reply = '';
       for await (const chunk of streamChat(
@@ -391,10 +426,12 @@ function ConnectionCard({ ai, connection, onChange }: { ai: AiSettings; connecti
       )) {
         reply += chunk;
       }
+      if (!isCurrent()) return;
       const text = reply.trim() ? `Connected: ${connection.defaultModel} replied.` : 'Connected, but the reply was empty.';
       setStatus({ state: 'idle' });
       change((c) => ({ ...c, test: testResult('ok', text, Date.now()) }));
     } catch (err) {
+      if (!isCurrent()) return;
       setStatus({ state: 'idle' });
       const message = isAbort(err) ? 'The test timed out: the provider took too long to reply. Check the address, key and model.' : err instanceof AiError ? err.message : 'The test failed.';
       change((c) => ({ ...c, test: testResult('bad', message, Date.now()) }));
@@ -455,7 +492,7 @@ function ConnectionCard({ ai, connection, onChange }: { ai: AiSettings; connecti
         </button>
       </div>
       {connection.type === 'cloudflare' && (
-        <CloudflareAddress connection={connection} onChange={(baseUrl) => change((c) => ({ ...c, baseUrl }))} />
+        <CloudflareAddress connection={connection} onChange={editAddress} />
       )}
       {connection.type === 'custom' && (
         <label className="conn-row">
@@ -466,7 +503,7 @@ function ConnectionCard({ ai, connection, onChange }: { ai: AiSettings; connecti
             placeholder="http://localhost:11434/v1"
             spellCheck={false}
             autoComplete="off"
-            onChange={(event) => change((c) => ({ ...c, baseUrl: event.target.value.trim() }))}
+            onChange={(event) => editAddress(event.target.value.trim())}
           />
         </label>
       )}
