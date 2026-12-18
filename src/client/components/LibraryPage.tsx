@@ -43,10 +43,7 @@ import ImportPanel from './ImportPanel';
 import ItemLead from './ItemRow';
 import { MoreMenu } from './PopMenu';
 import ProgressRing from './ProgressRing';
-import StudyMenu from './StudyMenu';
-import { shortfallFrom } from './StudyStrip';
 import type { Mode } from './StudySet';
-import { deckToCards, quizToCards } from '../studyNav';
 import type { StudyModeId } from '../modes';
 import '../styles/study.css';
 import type { ToastValue } from './Toast';
@@ -59,6 +56,8 @@ const ShareLinkDialog = lazy(() => import('./ShareLink'));
 export type LibraryPageProps = {
   /** Folder on screen; null is the top of the library. */
   folderId: string | null;
+  /** The type an old per-type address (#/notes, #/sets, #/quizzes, #/presentations) asks for; it sets the filter. */
+  kindFilter?: Exclude<LibraryFilter, 'all'>;
   sets: readonly RecentQuiz[];
   openSetId: string | null;
   day: number;
@@ -209,12 +208,17 @@ export default function LibraryPage(props: LibraryPageProps) {
       // A full or blocked store keeps the choice for this visit only.
     }
   };
+  // An old per-type address opens the library with that type's filter on.
+  useEffect(() => {
+    if (props.kindFilter) setTab(props.kindFilter);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.kindFilter]);
   const [selected, setSelected] = useState<string[]>([]);
   // Ticks belong to the list on screen: changing folder, search or tab clears
   // them, so the bulk bar and drags never act on sets the learner cannot see.
   useEffect(() => {
     setSelected([]);
-  }, [folderId, search, tab]);
+  }, [folderId, props.kindFilter, search, tab]);
   // While focused, the Reviews/day field shows the learner's draft (even an
   // empty or unfinished one); the stored value returns on blur.
   const [capacityDraft, setCapacityDraft] = useState<string | null>(null);
@@ -279,6 +283,8 @@ export default function LibraryPage(props: LibraryPageProps) {
 
   const query = fold(search);
   const searching = query.length > 0;
+  // The old per-type pages listed items from every folder.
+  const acrossFolders = searching || Boolean(props.kindFilter);
 
   const allItems: Item[] = [
     ...sets.map((set) => ({ kind: 'set' as const, id: set.id, title: set.title, folderId: inFolder(set.folderId), updatedAt: set.updatedAt, set })),
@@ -303,7 +309,7 @@ export default function LibraryPage(props: LibraryPageProps) {
     const folded = foldedById.get(item.id);
     return Boolean(folded && (folded.title.includes(query) || folded.body.includes(query)));
   };
-  const scoped = searching ? allItems.filter(matches) : allItems.filter((i) => i.folderId === currentId);
+  const scoped = allItems.filter((item) => (!searching || matches(item)) && (acrossFolders || item.folderId === currentId));
   const shownFolders = searching
     ? folders.filter((f) => fold(f.name).includes(query))
     : childFolders(folders, currentId);
@@ -832,7 +838,7 @@ export default function LibraryPage(props: LibraryPageProps) {
     );
   };
 
-  const folderMeta = (item: Item): string | null => (searching && item.folderId ? folderName(item.folderId) : null);
+  const folderMeta = (item: Item): string | null => (acrossFolders && item.folderId ? folderName(item.folderId) : null);
   const setMeta = (item: Item): string => {
     const progress = loadProgress(item.id);
     const mastered = Object.values(progress.mastery).filter((level) => level === 3).length;
@@ -1252,13 +1258,6 @@ export default function LibraryPage(props: LibraryPageProps) {
                     }
                   />
                 );
-                const canStudy =
-                  item.kind === 'set' ||
-                  (item.kind === 'note' && props.onOpenNoteMode && item.note) ||
-                  (item.kind === 'quiz' && props.onOpenQuizMode && item.quiz) ||
-                  (item.kind === 'deck' && props.onOpenDeckMode && item.deck);
-                const shortfallOf =
-                  item.kind === 'quiz' ? shortfallFrom(() => quizToCards(item.quiz!)) : item.kind === 'deck' ? shortfallFrom(() => deckToCards(item.deck!)) : undefined;
                 return (
                   <li
                     key={key}
@@ -1303,18 +1302,6 @@ export default function LibraryPage(props: LibraryPageProps) {
                       </HoverCard>
                     ) : (
                       lead
-                    )}
-                    {canStudy && (
-                      <StudyMenu
-                        label={`Study ${item.title}`}
-                        shortfallOf={shortfallOf}
-                        onOpen={(mode) => {
-                          if (item.kind === 'set') props.onOpenMode(item.id, mode);
-                          else if (item.kind === 'note' && item.note) props.onOpenNoteMode?.(item.note, mode);
-                          else if (item.kind === 'quiz' && item.quiz) props.onOpenQuizMode?.(item.quiz, mode);
-                          else if (item.kind === 'deck' && item.deck) props.onOpenDeckMode?.(item.deck, mode);
-                        }}
-                      />
                     )}
                     <MoreMenu
                       title={item.title}

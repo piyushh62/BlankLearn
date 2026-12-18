@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { CSSProperties } from 'react';
 import type { GameProps } from '../gameShared';
 import { useCalmMode } from '../gameShared';
 import {
@@ -15,7 +16,9 @@ import {
   type CrosswordPuzzle,
   type SkipReason
 } from '../crossword';
-import { useTickWhenVisible } from './useVisibleInterval';
+import { gameHidden, useTickWhenVisible } from './useVisibleInterval';
+import { GameStart, RulesButton } from './GameRules';
+import { COARSE_POINTER } from '../appShared';
 import Md from './Md';
 import '../styles/crossword.css';
 
@@ -44,6 +47,16 @@ const formatClock = (ms: number): string => {
   const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 };
+
+function crosswordGridStyle(columns: number) {
+  const minimumCell = 30;
+  const gap = 1;
+  return {
+    gridTemplateColumns: `repeat(${columns}, minmax(${minimumCell}px, 1fr))`,
+    minWidth: `${columns * minimumCell + (columns - 1) * gap}px`,
+    gap
+  };
+}
 
 /** A clue's definition: full text in the active bar with room to expand, clamped elsewhere. */
 function ClueText({
@@ -87,7 +100,7 @@ type FinalState = {
  * by design (SEC-1: game modes, like Match), but a clue never shows its
  * own answer: it is masked, and cell labels never name the answer letter.
  */
-export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDone, random = Math.random, now = Date.now, reducedMotion }: Props) {
+export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDone, onExit, random = Math.random, now = Date.now, reducedMotion }: Props) {
   const [phase, setPhase] = useState<'ready' | 'playing' | 'done'>('ready');
   const [puzzle, setPuzzle] = useState<CrosswordPuzzle | null>(null);
   const [filled, setFilled] = useState<ReadonlyMap<string, string>>(new Map());
@@ -228,11 +241,11 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
     // Only on the transition into play; moves focus themselves.
   }, [phase, puzzle]);
 
-  /* The clock banks its segment when the tab hides, like Arcade's pause. */
+  /* The clock banks its segment when the tab hides (or the rules are open). */
   useEffect(() => {
     if (phase !== 'playing') return;
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
+      if (gameHidden()) {
         if (segmentStart.current !== null) {
           bankedMs.current += Math.max(0, now() - segmentStart.current);
           segmentStart.current = null;
@@ -497,6 +510,7 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
     setElapsedMs(0);
     setFinal(null);
     setPhase('ready');
+    onExit?.();
   };
 
   const handleGameKey = (event: ReactKeyboardEvent<HTMLElement>): void => {
@@ -676,6 +690,7 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
 
   if (phase === 'playing' && puzzle && activeEntry) {
     const provisional = crosswordScore({ solved: validSolvedKeys.size, revealedLetters, checks, elapsedMs: calm ? 0 : elapsedMs, calm });
+    const gridStyle = crosswordGridStyle(puzzle.width);
     return (
       <section className={`game crossword${calm ? ' is-calm' : ''}`} aria-label="Crossword" onKeyDown={onSectionKey}>
         <div className="game-bar">
@@ -686,6 +701,7 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
             {validSolvedKeys.size} / {entries.length} solved{calm ? ' · calm mode' : ` · ${formatClock(elapsedMs)}`}
           </span>
           <span className="game-bar-actions">
+            <RulesButton game="crossword" />
             <button type="button" className="btn btn-outline btn-sm" aria-pressed={calm} onClick={toggleCalm}>
               Calm mode{calm ? ': on' : ': off'}
             </button>
@@ -712,12 +728,12 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
         </div>
         <div className="crossword-layout">
           <div className="crossword-play-col">
-            <div className="crossword-grid-wrap">
+            <div className="crossword-grid-wrap" style={{ '--cw-grid-min': gridStyle.minWidth, '--cw-ratio': puzzle.width / puzzle.height } as CSSProperties}>
               <div
                 className="crossword-grid"
                 role="group"
                 aria-label="Crossword grid"
-                style={{ gridTemplateColumns: `repeat(${puzzle.width}, minmax(30px, 1fr))`, minWidth: `${puzzle.width * 30}px` }}
+                style={gridStyle}
                 onKeyUp={(event) => {
                   if (event.key === ' ') event.preventDefault();
                 }}
@@ -749,14 +765,17 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
                 Check
               </button>
               <button type="button" className="btn btn-outline" onClick={revealLetter}>
-                Reveal letter
+                Hint
               </button>
               <button type="button" className="btn btn-outline" onClick={revealWord}>
-                Reveal word
+                Show word
               </button>
-              <button type="button" className="btn btn-outline" onClick={clearActive}>
-                Delete letter
-              </button>
+              {/* Keyboards have Backspace; the button is for touch screens. */}
+              {COARSE_POINTER && (
+                <button type="button" className="btn btn-outline" onClick={clearActive}>
+                  Delete letter
+                </button>
+              )}
               <button type="button" className="btn btn-primary" onClick={finish}>
                 I&apos;m done
               </button>
@@ -833,7 +852,7 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
             className="crossword-grid"
             role="group"
             aria-label="Completed crossword grid"
-            style={{ gridTemplateColumns: `repeat(${puzzle.width}, minmax(30px, 1fr))`, minWidth: `${puzzle.width * 30}px` }}
+            style={crosswordGridStyle(puzzle.width)}
           >
             {gridPositions(true)}
           </div>
@@ -863,27 +882,38 @@ export default function Crossword({ cards, best, onAnswered, onFinish, onRoundDo
           <button type="button" className="btn btn-primary" onClick={start} autoFocus>
             Play again
           </button>
+          {onExit && (
+            <button type="button" className="btn btn-outline" onClick={onExit}>
+              Done
+            </button>
+          )}
         </div>
       </section>
     );
   }
 
   const tooFew = candidates.length < CROSSWORD_MIN_TERMS;
+  if (!tooFew && !buildError) {
+    return (
+      <GameStart game="crossword" onStart={start} onExit={onExit} best={best === null ? null : String(best)}>
+        {skipped.length > 0 && (
+          <p className="meta">
+            {candidates.length} cards can play. {skippedSummary(skipped)}.
+          </p>
+        )}
+        <button type="button" className="btn btn-outline" aria-pressed={calm} onClick={toggleCalm}>
+          Calm mode{calm ? ': on' : ': off'}
+        </button>
+      </GameStart>
+    );
+  }
   return (
     <section className={`game-intro crossword-intro card sheet${calm ? ' is-calm' : ''}`} aria-label="Crossword">
-      <h3 className="card-title">
-        How to play
-      </h3>
-      {tooFew ? (
+      <h3 className="card-title">{tooFew ? 'Not enough cards for a crossword' : 'No grid this time'}</h3>
+      {tooFew && (
         <p className="meta">
           Crossword needs at least {CROSSWORD_MIN_TERMS} cards whose terms are 2–15 letters — spaces and hyphens are fine, but numbers, symbols and formulas
           can&apos;t fit a grid. This set has {candidates.length} {candidates.length === 1 ? 'card' : 'cards'} that fit.
-        </p>
-      ) : (
-        <p className="meta">
-          Read a definition clue and type its term into the grid. Words cross, so one correct letter can help two clues at once. A word finished without a
-          reveal scores 100; reveals and checks cost points.
-          {best !== null && <> Best: {best}.</>}
         </p>
       )}
       {skipped.length > 0 && (
